@@ -20,7 +20,7 @@
     "productName": "Notily",
     "artifactName": "Notily-PC-Setup.${ext}",
     "files": ["main.js", "hub.js", "web/**/*", "package.json"],
-    "win": { "icon": "web/icon-512.png", "target": "nsis" },
+    "win": { "icon": "icon.ico", "target": "nsis" },
     "nsis": {
       "oneClick": true,
       "perMachine": true,
