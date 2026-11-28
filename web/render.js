@@ -1,6 +1,11 @@
 // Dessin d'une page Notily (même rendu que l'appli Android), en coordonnées de page.
 export const PAGE_W = 1000;
 export const PAGE_H = 1414;
+/** Espace entre deux pages (comme Android et iPad) : ce qui dépasse d'une page continue sur la suivante, décalé de PAGE_STEP. */
+export const PAGE_GAP = 36;
+export const PAGE_STEP = PAGE_H + PAGE_GAP;
+/** Nombre de pages voisines dont on affiche le débordement. */
+export const REACH = 2;
 
 export const PAPERS = [
   ['BLANK', 'Blanc'], ['LINED', 'Lignes'], ['LINED_WIDE', 'Grandes lignes'], ['SEYES', 'Seyès'],
@@ -140,11 +145,69 @@ export function fitRect(w, h) {
  * Dessine une page entière. `images` fournit les images prêtes (asset -> ImageBitmap/HTMLImageElement)
  * et `pdfImage` l'image de la page PDF de fond si elle existe.
  */
-export function drawPage(ctx, page, paperStyle, paperColor, { getImage, pdfImage, exclude, replay } = {}) {
+export function drawPage(ctx, page, paperStyle, paperColor, opts = {}) {
+  drawBackground(ctx, page, paperStyle, paperColor, opts.pdfImage);
+  drawContent(ctx, page, opts);
+}
+
+export function drawBackground(ctx, page, paperStyle, paperColor, pdfImage) {
   if (page.pdf) {
     ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, PAGE_W, PAGE_H);
     if (pdfImage) { const [x, y, w, h] = fitRect(pdfImage.width, pdfImage.height); ctx.drawImage(pdfImage, x, y, w, h); }
   } else drawPaper(ctx, paperStyle, paperColor);
+}
+
+/**
+ * Dessine la page `index` avec ce qui déborde des pages voisines : un trait, une photo ou un texte
+ * qui dépasse du bas d'une page continue en haut de la suivante, sans rien perdre.
+ */
+export function drawFlowPage(ctx, pages, index, paperStyle, paperColor, opts = {}) {
+  const page = pages[index] || {};
+  ctx.save();
+  ctx.beginPath(); ctx.rect(0, 0, PAGE_W, PAGE_H); ctx.clip();
+  drawBackground(ctx, page, paperStyle, paperColor, opts.pdfImage);
+  for (let i = Math.max(0, index - REACH); i <= Math.min(pages.length - 1, index + REACH); i++) {
+    ctx.save();
+    ctx.translate(0, (i - index) * PAGE_STEP);
+    drawContent(ctx, pages[i], opts);
+    ctx.restore();
+  }
+  ctx.restore();
+}
+
+/** Décalage de page du point y : 0 sur la page, 1 sur la suivante, -1 sur la précédente… */
+export const pageShift = (y) => Math.floor((y + PAGE_GAP / 2) / PAGE_STEP);
+
+export function strokeRange(s) {
+  let a = Infinity, b = -Infinity;
+  for (let i = 1; i < s.points.length; i += 3) { a = Math.min(a, s.points[i]); b = Math.max(b, s.points[i]); }
+  return [a - s.width / 2, b + s.width / 2];
+}
+
+/** Bas du contenu d'une page (null si elle est vide). `textH` donne la hauteur d'un texte. */
+export function contentBottom(page, textH) {
+  let b = -Infinity;
+  for (const s of page.strokes || []) if (s.points.length >= 3) b = Math.max(b, strokeRange(s)[1]);
+  for (const t of page.texts || []) b = Math.max(b, t.y + textH(t));
+  for (const im of page.images || []) b = Math.max(b, im.y + im.height);
+  return b === -Infinity ? null : b;
+}
+
+/** Nombre minimal de pages pour montrer tout le contenu, débordements compris. */
+export function pagesNeeded(pages, textH) {
+  let needed = 0;
+  for (let i = pages.length - 1; i >= 0; i--) {
+    if (needed > 0 && i < needed - 1 - REACH) break;
+    const p = pages[i];
+    const b = contentBottom(p, textH);
+    if (b == null && !p.pdf) continue;
+    const over = b != null && b > PAGE_H ? Math.min(REACH, Math.ceil((b - PAGE_H) / PAGE_STEP)) : 0;
+    needed = Math.max(needed, i + 1 + over);
+  }
+  return needed;
+}
+
+export function drawContent(ctx, page, { getImage, exclude, replay } = {}) {
   for (const im of page.images || []) {
     if (exclude?.has(im.id)) continue;
     const img = getImage?.(im.asset);

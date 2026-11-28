@@ -60,6 +60,7 @@ import com.alinx.plume.data.PAGE_H
 import com.alinx.plume.data.PAGE_W
 import com.alinx.plume.data.PaperSpec
 import com.alinx.plume.render.Bitmaps
+import com.alinx.plume.render.PageFlow
 import com.alinx.plume.render.PageRenderer
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -355,7 +356,7 @@ fun DocumentCanvas(state: EditorState, paper: PaperSpec, modifier: Modifier = Mo
                     }
                     itemHit != null && state.tool == Tool.LASSO -> {
                         // Outil Sélection : toucher une photo ou un texte le sélectionne et le fait glisser.
-                        state.selectItem(g.page, itemHit)
+                        state.selectItem(itemHit)
                         g.mode = Mode.MOVE_SEL
                         g.selStartDx = state.selDx; g.selStartDy = state.selDy
                     }
@@ -461,7 +462,7 @@ fun DocumentCanvas(state: EditorState, paper: PaperSpec, modifier: Modifier = Mo
                 Mode.PRESS_ITEM -> {
                     val h = g.hit
                     if (h != null && hypot(ev.x - g.downX, ev.y - g.downY) > touchSlop) {
-                        state.selectItem(g.page, h)
+                        state.selectItem(h)
                         g.tempSel = true
                         g.mode = Mode.MOVE_SEL
                         g.selStartDx = 0f; g.selStartDy = 0f
@@ -597,6 +598,7 @@ fun DocumentCanvas(state: EditorState, paper: PaperSpec, modifier: Modifier = Mo
             val replay = state.replay
             drawIntoCanvas { c ->
                 val nc = c.nativeCanvas
+                // 1) Le papier de chaque page visible.
                 for (i in pages.indices) {
                     val top = oy + vp.pageTop(i) * s
                     if (top > size.height || top + PAGE_H * s < 0f) continue
@@ -605,11 +607,25 @@ fun DocumentCanvas(state: EditorState, paper: PaperSpec, modifier: Modifier = Mo
                     nc.translate(ox, top)
                     nc.scale(s, s)
                     nc.clipRect(0f, 0f, PAGE_W, PAGE_H)
+                    PageRenderer.drawBackground(nc, pages[i], paper, pixelWidth = (PAGE_W * s).toInt())
+                    nc.restore()
+                }
+                // 2) Le contenu, par-dessus : rien n'est coupé en bas de la page, ce qui dépasse
+                //    continue sur la page suivante (et les pages voisines hors écran sont dessinées
+                //    pour leurs débordements).
+                val reach = PageFlow.REACH * PageFlow.PAGE_STEP * s
+                for (i in pages.indices) {
+                    val top = oy + vp.pageTop(i) * s
+                    if (top - reach > size.height || top + PAGE_H * s + reach < 0f) continue
+                    nc.save()
+                    nc.translate(ox, top)
+                    nc.scale(s, s)
+                    nc.clipRect(0f, -PageFlow.REACH * PageFlow.PAGE_STEP, PAGE_W, PAGE_H + PageFlow.REACH * PageFlow.PAGE_STEP)
                     val page = pages[i]
                     val exclude = HashSet<Long>()
                     if (sel != null && sel.page == i) exclude.addAll(sel.ids)
                     if (editing != null && editing.page == i) exclude.add(editing.id)
-                    PageRenderer.drawPage(nc, page, paper, pathCache, exclude, pixelWidth = (PAGE_W * s).toInt(), replay = replay)
+                    PageRenderer.drawContent(nc, page.strokes, page.texts, page.images, pathCache, exclude, pixelWidth = (PAGE_W * s).toInt(), replay = replay)
 
                     if (sel != null && sel.page == i) {
                         val b = sel.bounds
