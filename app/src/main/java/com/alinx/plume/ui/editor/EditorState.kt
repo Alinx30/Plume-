@@ -51,6 +51,9 @@ data class Selection(
     val ids: Set<Long> get() = strokeIds + textIds + imageIds
 }
 
+/** Photo ou zone de texte touchée. */
+data class ItemHit(val isText: Boolean, val id: Long)
+
 /** Zone de texte en cours de saisie. */
 data class EditingText(
     val page: Int,
@@ -446,6 +449,22 @@ class EditorState(initial: NoteContent) {
             )
         }
         setSelection(s.page, s.strokeIds, s.textIds, s.imageIds)
+    }
+
+    /** Photo ou zone de texte sous le point (le texte passe devant, le dernier posé devant les autres). */
+    fun itemAt(pageIdx: Int, x: Float, y: Float): ItemHit? {
+        val page = pages.getOrNull(pageIdx) ?: return null
+        page.texts.lastOrNull { textBounds(it).contains(x, y, 10f) }?.let { return ItemHit(true, it.id) }
+        page.images.lastOrNull { imageBounds(it).contains(x, y, 6f) }?.let { return ItemHit(false, it.id) }
+        return null
+    }
+
+    /** Sélectionne une seule photo ou zone de texte, pour la déplacer au doigt ou au stylet. */
+    fun selectItem(pageIdx: Int, hit: ItemHit) {
+        commitText()
+        clearSelection()
+        if (hit.isText) setSelection(pageIdx, emptySet(), setOf(hit.id), emptySet())
+        else setSelection(pageIdx, emptySet(), emptySet(), setOf(hit.id))
     }
 
     /** Pose une photo au centre de la page et la sélectionne pour qu'on puisse la placer. */

@@ -484,7 +484,7 @@ private fun ToolPill(state: EditorState, onInsertImage: () -> Unit, modifier: Mo
                 ToolButton(state.tool == Tool.PEN, "Stylo", Icons.Filled.Create, Color(state.penColor)) { tap(Tool.PEN) }
                 ToolButton(state.tool == Tool.HIGHLIGHTER, "Surligneur", Icons.Filled.BorderColor, Color(state.highlighterColor)) { tap(Tool.HIGHLIGHTER) }
                 ToolButton(state.tool == Tool.ERASER, "Gomme", EraserIcon, null) { tap(Tool.ERASER) }
-                ToolButton(state.tool == Tool.LASSO, "Lasso", LassoIcon, null) { tap(Tool.LASSO) }
+                ToolButton(state.tool == Tool.LASSO, "Lasso et déplacement", LassoIcon, null) { tap(Tool.LASSO) }
                 ToolButton(state.tool == Tool.TEXT, "Texte", Icons.Filled.TextFields, Color(state.textColor)) { tap(Tool.TEXT) }
                 ToolButton(false, "Insérer une photo", Icons.Filled.AddPhotoAlternate, null) { optionsFor = null; onInsertImage() }
                 VerticalDivider(Modifier.height(26.dp).padding(horizontal = 6.dp))
@@ -542,14 +542,14 @@ private fun ToolPill(state: EditorState, onInsertImage: () -> Unit, modifier: Mo
                             ColorGrid(InkColors, state.textColor) { state.textColor = it }
                             OptionTitle("Taille du texte")
                             Slider(value = state.textSize, onValueChange = { state.textSize = it }, valueRange = 18f..72f)
-                            Text("Touchez la page pour écrire, touchez un texte pour le modifier.", style = MaterialTheme.typography.bodySmall)
+                            Text("Touchez la page pour écrire, touchez un texte pour le modifier, faites-le glisser pour le déplacer.", style = MaterialTheme.typography.bodySmall)
                         }
                         Tool.LASSO -> Unit
                     }
                 }
             }
         } else if (state.tool == Tool.LASSO && state.selection == null) {
-            Hint("Entourez des éléments pour les sélectionner")
+            Hint("Entourez des éléments, ou touchez une photo ou un texte pour le déplacer")
         }
     }
 }

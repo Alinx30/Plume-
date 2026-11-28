@@ -121,7 +121,7 @@ class Viewport(private val state: EditorState) {
     }
 }
 
-private enum class Mode { NONE, DRAW, ERASE, LASSO, MOVE_SEL, SCALE_SEL, TAP, SEEK, PAN, PINCH }
+private enum class Mode { NONE, DRAW, ERASE, LASSO, MOVE_SEL, SCALE_SEL, TAP, PRESS_ITEM, SEEK, PAN, PINCH }
 
 /** Données de geste non observées (modifiées à chaque événement tactile). */
 private class Gesture {
@@ -146,6 +146,10 @@ private class Gesture {
     var eraseY = Float.NaN
     var selStartDx = 0f
     var selStartDy = 0f
+    /** Élément touché avec l'outil Texte : un glisser le déplace, un toucher l'édite. */
+    var hit: ItemHit? = null
+    /** Vrai si la sélection a été faite juste pour ce glisser (elle disparaît au lâcher). */
+    var tempSel = false
 }
 
 private val shadowPaint = Paint().apply { color = 0x26000000 }
@@ -302,11 +306,26 @@ fun DocumentCanvas(state: EditorState, paper: PaperSpec, modifier: Modifier = Mo
                     (stylus && (ev.buttonState and MotionEvent.BUTTON_STYLUS_PRIMARY) != 0)
 
                 val selMode = selectionHit(ev.x, ev.y)
+                val downPy = pageY(ev.y, g.page)
+                val itemHit = if (selMode == null && state.replay == null &&
+                    (state.tool == Tool.LASSO || (state.tool == Tool.TEXT && canDraw))
+                ) state.itemAt(g.page, pageX(ev.x), downPy) else null
+                g.tempSel = false
                 when {
                     state.replay != null -> g.mode = Mode.SEEK
                     selMode != null -> {
                         g.mode = selMode
                         g.selStartDx = state.selDx; g.selStartDy = state.selDy
+                    }
+                    itemHit != null && state.tool == Tool.LASSO -> {
+                        // Outil Sélection : toucher une photo ou un texte le sélectionne et le fait glisser.
+                        state.selectItem(g.page, itemHit)
+                        g.mode = Mode.MOVE_SEL
+                        g.selStartDx = state.selDx; g.selStartDy = state.selDy
+                    }
+                    itemHit != null -> {
+                        g.mode = Mode.PRESS_ITEM
+                        g.hit = itemHit
                     }
                     state.tool == Tool.TEXT -> {
                         if (canDraw) g.mode = Mode.TAP else startPan(ev)
@@ -339,7 +358,11 @@ fun DocumentCanvas(state: EditorState, paper: PaperSpec, modifier: Modifier = Mo
                 if (g.fromStylus && g.mode != Mode.PAN && g.mode != Mode.NONE) return true
                 when (g.mode) {
                     Mode.ERASE -> state.endGesture()
-                    Mode.MOVE_SEL, Mode.SCALE_SEL -> state.applySelectionTransform()
+                    Mode.MOVE_SEL, Mode.SCALE_SEL -> {
+                        state.applySelectionTransform()
+                        if (g.tempSel) state.clearSelection()
+                        g.tempSel = false
+                    }
                     else -> Unit
                 }
                 g.snapJob?.cancel()
@@ -396,6 +419,17 @@ fun DocumentCanvas(state: EditorState, paper: PaperSpec, modifier: Modifier = Mo
                         if (g.fromStylus) g.mode = Mode.NONE else startPan(ev)
                     }
                 }
+                Mode.PRESS_ITEM -> {
+                    val h = g.hit
+                    if (h != null && hypot(ev.x - g.downX, ev.y - g.downY) > touchSlop) {
+                        state.selectItem(g.page, h)
+                        g.tempSel = true
+                        g.mode = Mode.MOVE_SEL
+                        g.selStartDx = 0f; g.selStartDy = 0f
+                        state.selDx = (ev.x - g.downX) / vp.scale
+                        state.selDy = (ev.y - g.downY) / vp.scale
+                    }
+                }
                 Mode.SEEK -> {
                     if (hypot(ev.x - g.downX, ev.y - g.downY) > touchSlop) startPan(ev)
                 }
@@ -441,8 +475,11 @@ fun DocumentCanvas(state: EditorState, paper: PaperSpec, modifier: Modifier = Mo
                     }
                     Mode.ERASE -> state.endGesture()
                     Mode.LASSO -> state.selectWithLasso(g.page, ArrayList(g.points))
-                    Mode.MOVE_SEL, Mode.SCALE_SEL -> state.applySelectionTransform()
-                    Mode.TAP -> {
+                    Mode.MOVE_SEL, Mode.SCALE_SEL -> {
+                        state.applySelectionTransform()
+                        if (g.tempSel) state.clearSelection()
+                    }
+                    Mode.PRESS_ITEM, Mode.TAP -> {
                         val py = pageY(ev.y, g.page)
                         if (py in 0f..PAGE_H) state.startText(g.page, pageX(ev.x), py)
                     }
@@ -472,15 +509,20 @@ fun DocumentCanvas(state: EditorState, paper: PaperSpec, modifier: Modifier = Mo
                 }
                 g.points.clear(); g.pressureSum = 0f
                 g.mode = Mode.NONE
+                g.hit = null; g.tempSel = false
                 liveTick++
             }
             MotionEvent.ACTION_CANCEL -> {
                 g.snapJob?.cancel()
                 when (g.mode) {
                     Mode.ERASE -> state.endGesture()
-                    Mode.MOVE_SEL, Mode.SCALE_SEL -> state.applySelectionTransform()
+                    Mode.MOVE_SEL, Mode.SCALE_SEL -> {
+                        state.applySelectionTransform()
+                        if (g.tempSel) state.clearSelection()
+                    }
                     else -> Unit
                 }
+                g.hit = null; g.tempSel = false
                 g.velocity?.recycle(); g.velocity = null
                 g.points.clear(); g.pressureSum = 0f
                 g.mode = Mode.NONE
