@@ -10,14 +10,19 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
- * Reconnaît une forme dessinée à main levée (ligne, triangle, quadrilatère, ellipse)
+ * Reconnaît une forme fermée dessinée à main levée (triangle, quadrilatère, ellipse)
  * et renvoie des points propres (triplets x, y, pression), ou null si rien n'est reconnu.
  */
 object ShapeRecognizer {
 
     private const val STEP = 4f
 
-    fun recognize(pts: List<Float>, pressure: Float): List<Float>? {
+    /** Ligne droite propre de (ax, ay) à (bx, by). */
+    fun line(ax: Float, ay: Float, bx: Float, by: Float, pressure: Float): List<Float> =
+        densify(listOf(ax to ay, bx to by), closed = false, pressure = pressure)
+
+    /** Forme fermée (triangle, quadrilatère, ellipse) ou null. */
+    fun recognizeClosed(pts: List<Float>, pressure: Float): List<Float>? {
         val n = pts.size / 3
         if (n < 4) return null
         val xs = FloatArray(n) { pts[it * 3] }
@@ -31,17 +36,7 @@ object ShapeRecognizer {
         val diag = hypot(maxX - minX, maxY - minY)
         val endGap = hypot(xs[n - 1] - xs[0], ys[n - 1] - ys[0])
 
-        // Ligne droite
-        if (endGap > 0.8f * length) {
-            var maxDev = 0f
-            for (i in 0 until n) maxDev = max(maxDev, pointSegDist(xs[i], ys[i], xs[0], ys[0], xs[n - 1], ys[n - 1]))
-            if (maxDev < 0.06f * endGap + 3f) {
-                return densify(listOf(xs[0] to ys[0], xs[n - 1] to ys[n - 1]), closed = false, pressure = pressure)
-            }
-            return null
-        }
-
-        // Forme fermée
+        // Forme fermée seulement (les lignes droites sont gérées par l'appui immobile).
         if (endGap > 0.25f * diag) return null
 
         val simplified = douglasPeucker(xs, ys, 0, n - 1, 0.08f * diag)
