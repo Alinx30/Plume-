@@ -144,6 +144,8 @@ private class Gesture {
     val points = ArrayList<Float>(2048)
     var pressureSum = 0f
     var snapped = false
+    /** Trait devenu une ligne droite après un appui immobile : la fin suit encore le stylet. */
+    var lineMode = false
     var snapJob: Job? = null
     var flingJob: Job? = null
     var velocity: VelocityTracker? = null
@@ -178,6 +180,8 @@ fun DocumentCanvas(state: EditorState, paper: PaperSpec, modifier: Modifier = Mo
     val density = LocalDensity.current
     val haptic = LocalHapticFeedback.current
     val touchSlop = with(density) { 10.dp.toPx() }
+    // Tremblement toléré pendant l'appui immobile qui transforme le trait en ligne droite.
+    val holdSlop = with(density) { 4.dp.toPx() }
     val handleRadius = with(density) { 22.dp.toPx() }
 
     // Page la plus visible.
@@ -205,6 +209,16 @@ fun DocumentCanvas(state: EditorState, paper: PaperSpec, modifier: Modifier = Mo
     fun pageX(x: Float) = vp.docX(x)
     fun pageY(y: Float, page: Int) = vp.docY(y) - vp.pageTop(page)
 
+    /** Ligne droite du début du trait jusqu'au point (x, y) de l'écran. */
+    fun setLineEnd(x: Float, y: Float) {
+        if (g.points.size < 3) return
+        val p = g.pressureSum / max(1, g.points.size / 3)
+        val ax = g.points[0]; val ay = g.points[1]
+        val line = ShapeRecognizer.line(ax, ay, pageX(x), pageY(y, g.page), p)
+        g.points.clear(); g.points.addAll(line)
+        g.pressureSum = p * (line.size / 3)
+    }
+
     fun addPoint(x: Float, y: Float, pressure: Float) {
         if (g.snapped) return
         val p = if (g.fromStylus) pressure.coerceIn(0f, 1f) else 0.5f
@@ -216,17 +230,26 @@ fun DocumentCanvas(state: EditorState, paper: PaperSpec, modifier: Modifier = Mo
         g.snapJob?.cancel()
         g.snapJob = scope.launch {
             delay(550)
-            if (g.mode == Mode.DRAW && !g.snapped && g.points.size >= 12) {
+            if (g.mode == Mode.DRAW && !g.snapped && g.points.size >= 6) {
                 val n = g.points.size / 3
                 val p = g.pressureSum / n
-                val shape = ShapeRecognizer.recognize(g.points, p)
+                // Une forme fermée (cercle, carré, triangle) est redessinée proprement ;
+                // tout autre trait devient une ligne droite dont la fin suit encore le stylet.
+                val shape = ShapeRecognizer.recognizeClosed(g.points, p)
+                val ax = g.points[0]; val ay = g.points[1]
+                val bx = g.points[g.points.size - 3]; val by = g.points[g.points.size - 2]
                 if (shape != null) {
                     g.points.clear(); g.points.addAll(shape)
                     g.pressureSum = p * (shape.size / 3)
                     g.snapped = true
-                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                    liveTick++
-                }
+                } else if (hypot(bx - ax, by - ay) * vp.scale > touchSlop) {
+                    g.points.clear(); g.points.addAll(ShapeRecognizer.line(ax, ay, bx, by, p))
+                    g.pressureSum = p * (g.points.size / 3)
+                    g.snapped = true
+                    g.lineMode = true
+                } else return@launch
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                liveTick++
             }
         }
     }
@@ -358,7 +381,7 @@ fun DocumentCanvas(state: EditorState, paper: PaperSpec, modifier: Modifier = Mo
                     }
                     else -> {
                         g.mode = Mode.DRAW
-                        g.points.clear(); g.pressureSum = 0f; g.snapped = false
+                        g.points.clear(); g.pressureSum = 0f; g.snapped = false; g.lineMode = false
                         g.stillX = ev.x; g.stillY = ev.y
                         addPoint(ev.x, ev.y, ev.pressure)
                         scheduleSnap()
@@ -388,12 +411,15 @@ fun DocumentCanvas(state: EditorState, paper: PaperSpec, modifier: Modifier = Mo
             MotionEvent.ACTION_MOVE -> when (g.mode) {
                 Mode.DRAW -> {
                     val idx = ev.findPointerIndex(g.pointerId)
-                    if (idx >= 0) {
+                    if (idx >= 0 && g.lineMode) {
+                        setLineEnd(ev.getX(idx), ev.getY(idx))
+                        liveTick++
+                    } else if (idx >= 0) {
                         for (h in 0 until ev.historySize) {
                             addPoint(ev.getHistoricalX(idx, h), ev.getHistoricalY(idx, h), ev.getHistoricalPressure(idx, h))
                         }
                         addPoint(ev.getX(idx), ev.getY(idx), ev.getPressure(idx))
-                        if (!g.snapped && hypot(ev.getX(idx) - g.stillX, ev.getY(idx) - g.stillY) > 5f) {
+                        if (!g.snapped && hypot(ev.getX(idx) - g.stillX, ev.getY(idx) - g.stillY) > holdSlop) {
                             g.stillX = ev.getX(idx); g.stillY = ev.getY(idx)
                             scheduleSnap()
                         }

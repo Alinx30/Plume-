@@ -115,6 +115,19 @@ final class EditorViewController: UIViewController, PKCanvasViewDelegate, PHPick
         tap.isEnabled = false
         canvas.addGestureRecognizer(tap)
 
+        // Appui immobile pendant un trait : il devient une ligne droite.
+        let hold = HoldToLineRecognizer(canvas: canvas)
+        hold.canDraw = { [weak self] t in
+            guard let self, !self.textMode else { return false }
+            switch self.canvas.drawingPolicy {
+            case .anyInput: return true
+            case .pencilOnly: return t.type == .pencil
+            default: return t.type == .pencil || !UIPencilInteraction.prefersPencilOnlyDrawing
+            }
+        }
+        hold.onCommit = { [weak self] before, after in self?.registerDrawingUndo(before: before, after: after) }
+        canvas.addGestureRecognizer(hold)
+
         let (drawing, originals) = InkBridge.load(content)
         self.originals = originals
         canvas.drawing = drawing
@@ -331,6 +344,15 @@ final class EditorViewController: UIViewController, PKCanvasViewDelegate, PHPick
         }
         let export = UIAction(title: "Exporter en PDF", image: UIImage(systemName: "square.and.arrow.up")) { [weak self] _ in self?.exportPdf() }
         return UIMenu(children: [rename, paper, addPage, finger, export])
+    }
+
+    /// Annuler / Rétablir pour un changement fait par l'appli (ligne droite).
+    private func registerDrawingUndo(before: PKDrawing, after: PKDrawing) {
+        guard let um = canvas.undoManager else { return }
+        um.registerUndo(withTarget: self) { vc in
+            vc.canvas.drawing = before
+            vc.registerDrawingUndo(before: after, after: before)
+        }
     }
 
     @objc private func undoAction() { canvas.undoManager?.undo() }

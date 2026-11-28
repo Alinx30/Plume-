@@ -583,8 +583,43 @@ $('#pages').addEventListener('pointerdown', (e) => {
   if (p.stale) { p.visible = true; renderPage(p.index); }
   base.getContext('2d').drawImage(p.canvas, 0, 0);
   gesture.base = base;
+  gesture.line = false;
   addPoint(e);
+  armHold(e);
 });
+
+// ---- Appui immobile : le trait devient une ligne droite ----
+const HOLD_MS = 550, HOLD_SLOP = 4; // durée et tremblement toléré (pixels écran)
+
+function armHold(e) {
+  clearTimeout(gesture.holdTimer);
+  gesture.holdX = e.clientX; gesture.holdY = e.clientY;
+  gesture.holdTimer = setTimeout(snapToLine, HOLD_MS);
+}
+
+function straight(ax, ay, bx, by, pr) {
+  const n = Math.max(1, Math.round(Math.hypot(bx - ax, by - ay) / 4)), out = [];
+  for (let k = 0; k <= n; k++) { const t = k / n; out.push(+(ax + (bx - ax) * t).toFixed(2), +(ay + (by - ay) * t).toFixed(2), pr); }
+  return out;
+}
+
+function setLineEnd(x, y) {
+  const pts = gesture.points, pr = +(gesture.pressure / Math.max(1, gesture.n)).toFixed(3);
+  gesture.points = straight(pts[0], pts[1], x, y, pr);
+  gesture.pressure = pr * (gesture.points.length / 3); gesture.n = gesture.points.length / 3;
+  if (!gesture.raf) gesture.raf = requestAnimationFrame(drawLive);
+}
+
+function snapToLine() {
+  if (!gesture.active || gesture.scroll || gesture.move || gesture.line || !gesture.base) return;
+  const pts = gesture.points; if (pts.length < 6) return;
+  const p = gesture.page, k = p.w / R.PAGE_W;
+  const x = pts[pts.length - 3], y = pts[pts.length - 2];
+  if (Math.hypot(x - pts[0], y - pts[1]) * k < 10) return; // simple point : rien à redresser
+  gesture.line = true;
+  setLineEnd(x, y);
+  navigator.vibrate?.(15);
+}
 
 function addPoint(e) {
   const evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [e];
@@ -628,12 +663,18 @@ $('#pages').addEventListener('pointermove', (e) => {
     for (const ev of (evs.length ? evs : [e])) { const [x, y] = pagePoint(gesture.page, ev); eraseAt(gesture.page.index, x, y); }
     return;
   }
+  if (gesture.line) {
+    const [x, y] = pagePoint(gesture.page, e);
+    setLineEnd(x, y); return;
+  }
   addPoint(e);
+  if (Math.hypot(e.clientX - gesture.holdX, e.clientY - gesture.holdY) > HOLD_SLOP) armHold(e);
 });
 
 function endGesture(e) {
   if (!gesture.active || e.pointerId !== gesture.id) return;
   gesture.active = false;
+  clearTimeout(gesture.holdTimer);
   if (gesture.scroll) return;
   if (gesture.move) { endMove(e); return; }
   if (ed.tool === 'eraser') {
