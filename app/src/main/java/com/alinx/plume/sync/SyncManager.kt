@@ -61,7 +61,7 @@ data class FoundPc(val id: String, val name: String, val address: String, val po
 }
 
 /**
- * Synchronisation directe avec le programme Plume du PC, sur le même Wi-Fi, sans serveur en ligne.
+ * Synchronisation directe avec le programme Notily du PC, sur le même Wi-Fi, sans serveur en ligne.
  * Règle simple : pour chaque note, la version modifiée le plus récemment gagne.
  */
 object SyncManager {

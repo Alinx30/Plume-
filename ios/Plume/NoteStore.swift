@@ -2,10 +2,11 @@ import Foundation
 import UIKit
 import PDFKit
 
-/// Emplacement des fichiers de Plume dans l'appareil.
+/// Emplacement des fichiers de Notily dans l'appareil.
 enum Paths {
     static let root: URL = {
         let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        // Dossier gardé sous son ancien nom pour retrouver les notes d'avant le passage à Notily.
         let dir = docs.appendingPathComponent("Plume", isDirectory: true)
         for d in [dir, dir.appendingPathComponent("notes", isDirectory: true), dir.appendingPathComponent("assets", isDirectory: true)] {
             try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)

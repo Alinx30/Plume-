@@ -173,7 +173,7 @@ struct LibraryView: View {
                 }
             }
         }
-        .navigationTitle("Plume")
+        .navigationTitle("Notily")
         .toolbar {
             ToolbarItem(placement: .primaryAction) { syncButton }
         }

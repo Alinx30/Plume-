@@ -1,4 +1,4 @@
-name: Compiler Plume (Android, PC, iPad/iPhone)
+name: Compiler Notily (Android, PC, iPad/iPhone)
 
 on:
   push:
@@ -28,12 +28,12 @@ jobs:
           ./gradlew --no-daemon assembleRelease
 
       - name: Préparer l'APK
-        run: cp app/build/outputs/apk/release/app-release.apk Plume.apk
+        run: cp app/build/outputs/apk/release/app-release.apk Notily.apk
 
       - uses: actions/upload-artifact@v4
         with:
-          name: Plume-apk
-          path: Plume.apk
+          name: Notily-apk
+          path: Notily.apk
 
   windows:
     runs-on: windows-latest
@@ -57,8 +57,8 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: Plume-PC
-          path: desktop/dist/Plume-PC-Setup.exe
+          name: Notily-PC
+          path: desktop/dist/Notily-PC-Setup.exe
 
   ios:
     runs-on: macos-15
@@ -74,11 +74,11 @@ jobs:
       - name: Compiler l'appli iPad/iPhone (non signée)
         working-directory: ios
         run: |
-          xcodebuild -project Plume.xcodeproj -target Plume -configuration Release -sdk iphoneos \
+          xcodebuild -project Notily.xcodeproj -target Notily -configuration Release -sdk iphoneos \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
             build > build.log 2>&1 || true
           grep -E "warning: .*(isolated|Sendable)" build.log | sort -u | head -50 || true
-          if [ ! -d build/Release-iphoneos/Plume.app ]; then
+          if [ ! -d build/Release-iphoneos/Notily.app ]; then
             grep -E -A4 "error:" build.log | head -300
             tail -40 build.log
             exit 1
@@ -88,13 +88,13 @@ jobs:
         working-directory: ios
         run: |
           mkdir -p Payload
-          cp -R build/Release-iphoneos/Plume.app Payload/
-          zip -qry ../Plume-iOS.ipa Payload
+          cp -R build/Release-iphoneos/Notily.app Payload/
+          zip -qry ../Notily-iOS.ipa Payload
 
       - uses: actions/upload-artifact@v4
         with:
-          name: Plume-iOS
-          path: Plume-iOS.ipa
+          name: Notily-iOS
+          path: Notily-iOS.ipa
 
   publish:
     needs: [android, windows, ios]
@@ -112,10 +112,10 @@ jobs:
         run: |
           ls -la
           gh release delete latest --yes --cleanup-tag || true
-          gh release create latest Plume.apk Plume-PC-Setup.exe Plume-iOS.ipa \
-            --title "Plume, dernière version" \
+          gh release create latest Notily.apk Notily-PC-Setup.exe Notily-iOS.ipa \
+            --title "Notily, dernière version" \
             --notes "Compilé automatiquement depuis le commit ${GITHUB_SHA::7}.
-          - Téléphone Android : téléchargez Plume.apk sur le téléphone et ouvrez-le pour l'installer.
-          - PC Windows : téléchargez Plume-PC-Setup.exe et ouvrez-le. Si Windows affiche « Windows a protégé votre ordinateur », cliquez sur « Informations complémentaires » puis « Exécuter quand même ».
-          - iPad / iPhone : téléchargez Plume-iOS.ipa sur votre PC et installez-le avec Sideloadly (explications dans le README)." \
+          - Téléphone Android : téléchargez Notily.apk sur le téléphone et ouvrez-le pour l'installer.
+          - PC Windows : téléchargez Notily-PC-Setup.exe et ouvrez-le. Si Windows affiche « Windows a protégé votre ordinateur », cliquez sur « Informations complémentaires » puis « Exécuter quand même ».
+          - iPad / iPhone : téléchargez Notily-iOS.ipa sur votre PC et installez-le avec Sideloadly (explications dans le README)." \
             --target "$GITHUB_SHA"
