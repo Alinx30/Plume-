@@ -70,6 +70,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -77,6 +78,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
@@ -336,13 +339,15 @@ private fun EditorContent(
                 }
             },
         )
+        val density = LocalDensity.current
+        var toolBarInset by remember { mutableFloatStateOf(0f) }
         Box(
             Modifier
                 .weight(1f)
                 .fillMaxWidth()
                 .background(if (MaterialTheme.colorScheme.surface.isDark()) DeskDark else Desk)
         ) {
-            DocumentCanvas(state, paper)
+            DocumentCanvas(state, paper, topInset = toolBarInset)
             if (state.pages.none { it.hasContent() } && audio.playing == null && state.editing == null) {
                 Surface(
                     onClick = { paperMenu = true },
@@ -372,6 +377,8 @@ private fun EditorContent(
                 onInsertImage = {
                     imageLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                 },
+                // Espace réservé en haut du document = marge + hauteur de la barre + petit écart.
+                onBarHeight = { h -> toolBarInset = h + with(density) { 16.dp.toPx() } },
                 modifier = Modifier.align(Alignment.TopCenter).padding(top = 10.dp, start = 8.dp, end = 8.dp),
             )
         }
@@ -463,7 +470,12 @@ private fun Color.isDark() = (red * 0.299f + green * 0.587f + blue * 0.114f) < 0
 
 /** Barre d'outils flottante. Toucher l'outil déjà actif ouvre ses réglages. */
 @Composable
-private fun ToolPill(state: EditorState, onInsertImage: () -> Unit, modifier: Modifier = Modifier) {
+private fun ToolPill(
+    state: EditorState,
+    onInsertImage: () -> Unit,
+    onBarHeight: (Float) -> Unit,
+    modifier: Modifier = Modifier,
+) {
     var optionsFor by remember { mutableStateOf<Tool?>(null) }
 
     fun tap(t: Tool) {
@@ -476,6 +488,7 @@ private fun ToolPill(state: EditorState, onInsertImage: () -> Unit, modifier: Mo
             shape = RoundedCornerShape(28.dp),
             shadowElevation = 8.dp,
             tonalElevation = 3.dp,
+            modifier = Modifier.onSizeChanged { onBarHeight(it.height.toFloat()) },
         ) {
             Row(
                 Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 4.dp),
