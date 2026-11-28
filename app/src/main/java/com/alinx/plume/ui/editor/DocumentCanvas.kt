@@ -81,6 +81,18 @@ class Viewport(private val state: EditorState) {
     var viewH by mutableFloatStateOf(0f)
     var fitScale = 1f
 
+    /** Hauteur (px) de la barre d'outils flottante : la première page commence en dessous. */
+    var topInset by mutableFloatStateOf(0f)
+        private set
+    private val top get() = MARGIN + topInset
+
+    fun updateTopInset(px: Float) {
+        if (px == topInset) return
+        val d = px - topInset
+        topInset = px
+        if (viewH > 0f) { offY += d; clamp() }
+    }
+
     fun pageTop(i: Int) = i * (PAGE_H + PAGE_GAP)
     private fun docHeight(): Float {
         val n = state.pages.size
@@ -92,16 +104,16 @@ class Viewport(private val state: EditorState) {
     fun resize(w: Float, h: Float) {
         if (w <= 0f || h <= 0f) return
         val first = viewW == 0f
-        val docTop = (MARGIN - offY) / scale
+        val docTop = (top - offY) / scale
         val zoom = scale / fitScale
         viewW = w; viewH = h
         fitScale = min((w - 2 * MARGIN) / PAGE_W, 1.6f)
         if (first) {
             scale = fitScale
-            offY = MARGIN
+            offY = top
         } else {
             scale = fitScale * zoom
-            offY = MARGIN - docTop * scale
+            offY = top - docTop * scale
         }
         clamp()
     }
@@ -110,7 +122,7 @@ class Viewport(private val state: EditorState) {
         val pw = PAGE_W * scale
         val dh = docHeight() * scale
         offX = if (pw + 2 * MARGIN <= viewW) (viewW - pw) / 2f else offX.coerceIn(viewW - pw - MARGIN, MARGIN)
-        offY = if (dh + 2 * MARGIN <= viewH) MARGIN else offY.coerceIn(viewH - dh - MARGIN * 4, MARGIN)
+        offY = if (dh + top + MARGIN <= viewH) top else offY.coerceIn(viewH - dh - MARGIN * 4, top)
     }
 
     fun docX(x: Float) = (x - offX) / scale
@@ -152,8 +164,9 @@ private val shadowPaint = Paint().apply { color = 0x26000000 }
 
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
-fun DocumentCanvas(state: EditorState, paper: PaperSpec, modifier: Modifier = Modifier) {
+fun DocumentCanvas(state: EditorState, paper: PaperSpec, modifier: Modifier = Modifier, topInset: Float = 0f) {
     val vp = remember(state) { Viewport(state) }
+    LaunchedEffect(topInset) { vp.updateTopInset(topInset) }
     val g = remember { Gesture() }
     val pathCache = remember { HashMap<Long, Path>() }
     var liveTick by remember { mutableIntStateOf(0) }
@@ -174,7 +187,7 @@ fun DocumentCanvas(state: EditorState, paper: PaperSpec, modifier: Modifier = Mo
     LaunchedEffect(state.editing?.id) {
         val e = state.editing ?: return@LaunchedEffect
         val top = vp.offY + (vp.pageTop(e.page) + e.y) * vp.scale
-        if (top < 0f || top > vp.viewH * 0.4f) {
+        if (top < vp.topInset || top > vp.viewH * 0.4f) {
             vp.offY -= top - vp.viewH * 0.2f
             vp.clamp()
         }
@@ -617,7 +630,7 @@ fun DocumentCanvas(state: EditorState, paper: PaperSpec, modifier: Modifier = Mo
                 Modifier.offset {
                     val x = vp.offX + tb.left * vp.scale
                     val y = vp.offY + (vp.pageTop(sel.page) + tb.top) * vp.scale - barHeight - (if (showColors) barHeight else 0f)
-                    IntOffset(x.roundToInt().coerceAtLeast(8), y.roundToInt().coerceAtLeast(8))
+                    IntOffset(x.roundToInt().coerceAtLeast(8), y.roundToInt().coerceAtLeast(vp.topInset.roundToInt() + 8))
                 }
             ) {
                 Surface(shape = RoundedCornerShape(20.dp), shadowElevation = 6.dp, tonalElevation = 2.dp) {
