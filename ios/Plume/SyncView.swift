@@ -50,7 +50,7 @@ struct SyncView: View {
             } else if let error = sync.status.error {
                 Text(error).foregroundColor(.red)
             } else if sync.status.unreachable {
-                Text("PC injoignable. Les deux appareils doivent être sur le même Wi-Fi, avec Plume ouvert sur le PC.")
+                Text("PC injoignable. Les deux appareils doivent être sur le même Wi-Fi, avec Notily ouvert sur le PC.")
                     .foregroundColor(.orange)
             }
             if sync.status.lastSync > 0 {
@@ -60,7 +60,7 @@ struct SyncView: View {
         } header: {
             Text("Associé à")
         } footer: {
-            Text("Vos notes se synchronisent automatiquement quand Plume est ouvert et que le PC est sur le même Wi-Fi. Pour chaque note, la version modifiée le plus récemment l'emporte.")
+            Text("Vos notes se synchronisent automatiquement quand Notily est ouvert et que le PC est sur le même Wi-Fi. Pour chaque note, la version modifiée le plus récemment l'emporte.")
         }
         Section {
             Button("Synchroniser maintenant") { Task { await sync.syncNow() } }
@@ -72,7 +72,7 @@ struct SyncView: View {
     @ViewBuilder
     private var pairingSections: some View {
         Section {
-            Text("Sur le PC, ouvrez Plume et cliquez sur « Associer mon téléphone ». Un code à 6 chiffres s'affiche.")
+            Text("Sur le PC, ouvrez Notily et cliquez sur « Associer mon téléphone ». Un code à 6 chiffres s'affiche.")
         }
         Section {
             Button {
@@ -97,7 +97,7 @@ struct SyncView: View {
                 }
             }
             if searched && !scanning && found.isEmpty {
-                Text("Aucun PC trouvé. Vérifiez que Plume est ouvert sur le PC et que les deux appareils sont sur le même Wi-Fi. Si l'iPad a demandé l'accès au réseau local, acceptez puis relancez la recherche.")
+                Text("Aucun PC trouvé. Vérifiez que Notily est ouvert sur le PC et que les deux appareils sont sur le même Wi-Fi. Si l'iPad a demandé l'accès au réseau local, acceptez puis relancez la recherche.")
                     .font(.footnote)
                     .foregroundColor(.secondary)
             }
@@ -117,7 +117,7 @@ struct SyncView: View {
                         selected = pc
                         message = nil
                     } else {
-                        message = "Aucun PC Plume ne répond à cette adresse."
+                        message = "Aucun PC Notily ne répond à cette adresse."
                     }
                     working = false
                 }

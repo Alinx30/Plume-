@@ -99,7 +99,7 @@ fun SyncDialog(onDismiss: () -> Unit) {
                             when {
                                 status.running -> "Synchronisation en cours…"
                                 status.error != null -> status.error!!
-                                status.unreachable -> "PC introuvable pour l'instant. La synchronisation reprendra quand le téléphone et le PC seront sur le même Wi-Fi, avec Plume ouvert sur le PC."
+                                status.unreachable -> "PC introuvable pour l'instant. La synchronisation reprendra quand le téléphone et le PC seront sur le même Wi-Fi, avec Notily ouvert sur le PC."
                                 status.lastSync > 0 -> "Dernière synchronisation : " +
                                     SimpleDateFormat("d MMM 'à' HH:mm", Locale.FRANCE).format(Date(status.lastSync))
                                 else -> "Pas encore synchronisé."
@@ -130,7 +130,7 @@ fun SyncDialog(onDismiss: () -> Unit) {
                         TextButton(onClick = { chosen = null; code = "" }) { Text("Choisir un autre PC") }
                     }
                     else -> {
-                        Text("Vos notes passeront directement du téléphone au PC sur votre Wi-Fi, sans Internet. Ouvrez Plume sur le PC, puis lancez la recherche.")
+                        Text("Vos notes passeront directement du téléphone au PC sur votre Wi-Fi, sans Internet. Ouvrez Notily sur le PC, puis lancez la recherche.")
                         if (searching) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                 CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
@@ -145,7 +145,7 @@ fun SyncDialog(onDismiss: () -> Unit) {
                             }
                             if (searched && found.isEmpty()) {
                                 Text(
-                                    "Aucun PC trouvé. Vérifiez que Plume est ouvert sur le PC et que les deux sont sur le même Wi-Fi. Vous pouvez aussi taper l'adresse affichée sur le PC.",
+                                    "Aucun PC trouvé. Vérifiez que Notily est ouvert sur le PC et que les deux sont sur le même Wi-Fi. Vous pouvez aussi taper l'adresse affichée sur le PC.",
                                     style = MaterialTheme.typography.bodySmall,
                                 )
                             }
@@ -166,7 +166,7 @@ fun SyncDialog(onDismiss: () -> Unit) {
                                         scope.launch {
                                             val p = SyncManager.probe(manual)
                                             busy = false
-                                            if (p == null) message = "Pas de Plume à cette adresse." else chosen = p
+                                            if (p == null) message = "Pas de Notily à cette adresse." else chosen = p
                                         }
                                     },
                                     enabled = !busy && manual.isNotBlank(), modifier = Modifier.fillMaxWidth(),

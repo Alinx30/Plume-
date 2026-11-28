@@ -1,4 +1,4 @@
-# Plume pour PC (Windows)
+# Notily pour PC (Windows)
 
 Programme Electron qui affiche l'interface de `web/` et sert de carnet central pour le téléphone :
 - `hub.js` : serveur local (port 8765) et recherche sur le Wi-Fi (UDP 8766). Le téléphone s'associe avec un code à 6 chiffres affiché sur le PC.

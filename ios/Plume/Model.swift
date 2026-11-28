@@ -1,7 +1,7 @@
 import Foundation
 import CoreGraphics
 
-// Même format de données que Plume Android et Plume PC : les notes passent de l'un à l'autre sans conversion.
+// Même format de données que Notily Android et Notily PC : les notes passent de l'un à l'autre sans conversion.
 
 /// Largeur et hauteur logiques d'une page (format A4). Les traits sont stockés dans ces unités.
 let PAGE_W: CGFloat = 1000

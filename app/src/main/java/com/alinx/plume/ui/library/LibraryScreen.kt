@@ -229,7 +229,7 @@ private fun Sidebar(
     var expanded by rememberSaveable { mutableStateOf(setOf<String>()) }
     Column(Modifier.fillMaxSize().statusBarsPadding().verticalScroll(rememberScrollState()).padding(vertical = 12.dp)) {
         Row(Modifier.padding(horizontal = 20.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("Plume", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+            Text("Notily", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
             IconButton(onClick = { onDialog(LibDialog.NewFolder(null)) }) {
                 Icon(Icons.Filled.CreateNewFolder, contentDescription = "Nouveau dossier")
             }

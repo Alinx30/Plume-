@@ -1,4 +1,4 @@
-name: Plume
+name: Notily
 options:
   bundleIdPrefix: com.alinx
   deploymentTarget:
@@ -9,7 +9,7 @@ settings:
     CURRENT_PROJECT_VERSION: "1"
     SWIFT_VERSION: "5.0"
 targets:
-  Plume:
+  Notily:
     type: application
     platform: iOS
     sources:
@@ -17,7 +17,7 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.alinx.plume
-        PRODUCT_NAME: Plume
+        PRODUCT_NAME: Notily
         TARGETED_DEVICE_FAMILY: "1,2"
         INFOPLIST_FILE: Plume/Info.plist
         GENERATE_INFOPLIST_FILE: NO

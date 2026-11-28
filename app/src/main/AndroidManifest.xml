@@ -11,7 +11,7 @@
         android:label="@string/app_name"
         android:supportsRtl="true"
         android:usesCleartextTraffic="true"
-        android:theme="@style/Theme.Plume">
+        android:theme="@style/Theme.Notily">
         <activity
             android:name=".MainActivity"
             android:exported="true"
@@ -21,7 +21,7 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-            <!-- « Ouvrir avec Plume » et « Partager vers Plume » pour les PDF -->
+            <!-- « Ouvrir avec Notily » et « Partager vers Notily » pour les PDF -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />

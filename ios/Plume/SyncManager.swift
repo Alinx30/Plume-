@@ -26,7 +26,7 @@ struct HttpError: Error {
     let body: String
 }
 
-/// Appels HTTP au programme Plume du PC, sur le réseau Wi-Fi local.
+/// Appels HTTP au programme Notily du PC, sur le réseau Wi-Fi local.
 struct SyncApi {
     let baseUrl: String
     let token: String?
@@ -156,7 +156,7 @@ enum LanDiscovery {
         return out
     }
 
-    /// Cherche les PC Plume sur le réseau local.
+    /// Cherche les PC Notily sur le réseau local.
     static func scan() async -> [FoundPc] {
         let hosts = candidateHosts()
         var found: [String: FoundPc] = [:]
@@ -175,7 +175,7 @@ enum LanDiscovery {
     }
 }
 
-/// Synchronisation directe avec le programme Plume du PC, sur le même Wi-Fi, sans serveur en ligne.
+/// Synchronisation directe avec le programme Notily du PC, sur le même Wi-Fi, sans serveur en ligne.
 /// Même fonctionnement que sur Android : pour chaque note, la version modifiée le plus récemment gagne.
 @MainActor
 final class SyncManager: ObservableObject {

@@ -1,10 +1,10 @@
 {
   "name": "plume-pc",
-  "productName": "Plume",
+  "productName": "Notily",
   "version": "0.5.0",
-  "description": "Plume pour PC : notes manuscrites synchronisées avec votre téléphone, sans serveur.",
+  "description": "Notily pour PC : notes manuscrites synchronisées avec votre téléphone, sans serveur.",
   "main": "main.js",
-  "author": "Plume",
+  "author": "Notily",
   "license": "UNLICENSED",
   "private": true,
   "scripts": {
@@ -17,8 +17,8 @@
   },
   "build": {
     "appId": "com.alinx.plume.pc",
-    "productName": "Plume",
-    "artifactName": "Plume-PC-Setup.${ext}",
+    "productName": "Notily",
+    "artifactName": "Notily-PC-Setup.${ext}",
     "files": ["main.js", "hub.js", "web/**/*", "package.json"],
     "win": { "icon": "web/icon-512.png", "target": "nsis" },
     "nsis": {
@@ -26,7 +26,7 @@
       "perMachine": true,
       "runAfterFinish": true,
       "createDesktopShortcut": true,
-      "shortcutName": "Plume",
+      "shortcutName": "Notily",
       "include": "installer.nsh"
     }
   }

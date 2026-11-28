@@ -1,7 +1,7 @@
 import UIKit
 import PencilKit
 
-/// Passage entre les traits de Plume (triplets x, y, pression par page) et les traits PencilKit.
+/// Passage entre les traits de Notily (triplets x, y, pression par page) et les traits PencilKit.
 ///
 /// Dans l'éditeur, toutes les pages sont empilées dans un seul dessin PencilKit :
 /// la page `i` commence à `pageOrigin(i)`. Les traits qui n'ont pas changé depuis l'ouverture
@@ -57,7 +57,7 @@ enum InkBridge {
         return PKStroke(ink: ink, path: PKStrokePath(controlPoints: pts, creationDate: Date()))
     }
 
-    /// Empreinte d'un trait intact (pas déplacé, pas gommé), pour retrouver le trait Plume d'origine.
+    /// Empreinte d'un trait intact (pas déplacé, pas gommé), pour retrouver le trait Notily d'origine.
     static func key(_ s: PKStroke) -> String? {
         guard s.transform == .identity, s.mask == nil, let f = s.path.first else { return nil }
         let x = Int((f.location.x * 10).rounded()), y = Int((f.location.y * 10).rounded())
@@ -89,7 +89,7 @@ enum InkBridge {
         return d.isFinite ? (d * 1000).rounded() / 1000 : 0
     }
 
-    /// Répartit les traits du dessin PencilKit dans les pages, au format Plume.
+    /// Répartit les traits du dessin PencilKit dans les pages, au format Notily.
     static func extract(_ drawing: PKDrawing, pageCount: Int, originals: [String: Original]) -> ([[Stroke]], [String: Original]) {
         var pages = Array(repeating: [Stroke](), count: max(pageCount, 1))
         var next: [String: Original] = [:]

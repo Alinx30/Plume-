@@ -1,4 +1,4 @@
-// Le « carnet central » de Plume sur le PC : garde une copie de toutes les notes et
+// Le « carnet central » de Notily sur le PC : garde une copie de toutes les notes et
 // permet au téléphone de se synchroniser sur le Wi-Fi de la maison, sans aucun serveur en ligne.
 'use strict';
 const http = require('http');
@@ -114,7 +114,7 @@ function createHub({ dataDir, webDir, port = HTTP_PORT, discoveryPort = DISCOVER
       const url = new URL(req.url, 'http://plume');
       const p = url.pathname;
       if (!p.startsWith('/hub/')) {
-        // L'interface de Plume, uniquement pour ce PC.
+        // L'interface de Notily, uniquement pour ce PC.
         if (!isLocal(req) || !webDir) return send(res, 404, 'Not found', 'text/plain');
         const rel = p === '/' ? 'index.html' : decodeURIComponent(p).replace(/^\/+/, '');
         const file = path.join(webDir, rel);

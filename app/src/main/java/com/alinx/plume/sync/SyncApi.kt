@@ -5,7 +5,7 @@ import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 
-/** Appels HTTP au programme Plume du PC, sur le réseau Wi-Fi local. */
+/** Appels HTTP au programme Notily du PC, sur le réseau Wi-Fi local. */
 class SyncApi(private val baseUrl: String, private val token: String?) {
 
     class HttpError(val code: Int, val body: String) : IOException("HTTP $code : $body")

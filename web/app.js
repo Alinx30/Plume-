@@ -1,4 +1,4 @@
-// Plume pour PC : bibliothèque, éditeur et synchronisation avec l'appli Android.
+// Notily pour PC : bibliothèque, éditeur et synchronisation avec l'appli Android.
 import { Repo } from './repo.js';
 import { Sync } from './sync.js';
 import { nextId, uuid } from './store.js';
@@ -104,7 +104,7 @@ function renderSyncButtons() {
 function phoneDialog() {
   if (!sync.available) {
     modal((close) => [el('h2', {}, 'Synchronisation'),
-      el('p', {}, 'Ouvrez Plume avec le programme Plume pour PC pour synchroniser votre téléphone. Ici, les notes restent dans ce navigateur.'),
+      el('p', {}, 'Ouvrez Notily avec le programme Notily pour PC pour synchroniser votre téléphone. Ici, les notes restent dans ce navigateur.'),
       el('div', { class: 'row' }, el('button', { class: 'primary', onclick: () => close() }, 'Fermer'))]);
     return;
   }
@@ -121,7 +121,7 @@ function phoneDialog() {
       if (h.pairing) {
         const left = Math.max(0, Math.round((h.pairing.until - Date.now()) / 1000));
         kids.push(
-          el('p', {}, 'Sur le téléphone : ouvrez Plume, touchez le ', el('b', {}, 'nuage'), ' en haut, puis ', el('b', {}, '« Rechercher mon PC »'), '. Choisissez ', el('b', {}, h.name || 'ce PC'), ' et tapez ce code :'),
+          el('p', {}, 'Sur le téléphone : ouvrez Notily, touchez le ', el('b', {}, 'nuage'), ' en haut, puis ', el('b', {}, '« Rechercher mon PC »'), '. Choisissez ', el('b', {}, h.name || 'ce PC'), ' et tapez ce code :'),
           el('div', { style: 'font-size:40px;font-weight:700;letter-spacing:.25em;text-align:center;color:var(--ink);padding:6px 0' }, h.pairing.code),
           el('p', { class: 'small' }, `Le téléphone et le PC doivent être sur le même Wi-Fi. Code valable encore ${Math.floor(left / 60)} min ${String(left % 60).padStart(2, '0')}.`),
           el('p', { class: 'small' }, 'Si le PC n’est pas trouvé, vous pouvez aussi taper son adresse : ', el('b', {}, (h.ips || []).join(' ou ') || '?')),
@@ -130,7 +130,7 @@ function phoneDialog() {
         const devices = h.devices || [];
         if (!devices.length) kids.push(el('p', {}, 'Associez votre téléphone une fois : ensuite, dès que les deux sont sur le même Wi-Fi, vos notes se mettent à jour toutes seules, sans passer par Internet.'));
         else {
-          kids.push(el('p', { class: 'small' }, 'Les notes se synchronisent quand le téléphone et ce PC sont sur le même Wi-Fi et que Plume est ouvert sur le téléphone.'));
+          kids.push(el('p', { class: 'small' }, 'Les notes se synchronisent quand le téléphone et ce PC sont sur le même Wi-Fi et que Notily est ouvert sur le téléphone.'));
           for (const d of devices) kids.push(el('div', { style: 'display:flex;align-items:center;gap:10px;padding:8px 10px;border:1px solid var(--line);border-radius:12px' },
             el('span', { style: 'font-size:22px' }, '📱'),
             el('div', { style: 'flex:1;min-width:0' }, el('div', { style: 'font-weight:600' }, d.name), el('div', { class: 'small' }, 'Dernière synchronisation : ' + ago(d.lastSeen))),

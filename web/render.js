@@ -1,4 +1,4 @@
-// Dessin d'une page Plume (même rendu que l'appli Android), en coordonnées de page.
+// Dessin d'une page Notily (même rendu que l'appli Android), en coordonnées de page.
 export const PAGE_W = 1000;
 export const PAGE_H = 1414;
 

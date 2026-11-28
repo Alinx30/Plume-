@@ -10,7 +10,7 @@ export class Sync extends EventTarget {
   constructor(repo) {
     super();
     this.repo = repo;
-    this.available = false; // vrai dans le programme Plume pour PC
+    this.available = false; // vrai dans le programme Notily pour PC
     this.token = null;
     this.status = { running: false, lastSync: 0, error: null };
     this.hub = null; // infos du carnet central (nom du PC, appareils associés, code d'association)

@@ -204,7 +204,7 @@ private fun EditorContent(
     }
     val micPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (!granted) {
-            Toast.makeText(context, "Plume a besoin du micro pour enregistrer", Toast.LENGTH_LONG).show()
+            Toast.makeText(context, "Notily a besoin du micro pour enregistrer", Toast.LENGTH_LONG).show()
         } else if (!audio.startRecording()) {
             Toast.makeText(context, "Impossible de démarrer l'enregistrement", Toast.LENGTH_SHORT).show()
         }
