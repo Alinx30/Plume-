@@ -382,7 +382,7 @@ async function openEditor(id) {
   const meta = repo.note(id); if (!meta) return;
   ed.id = id; ed.meta = meta; repo.editingNoteId = id;
   ed.content = await repo.loadContent(id);
-  ed.undo = []; ed.redo = []; ed.replay = null; ed.dirty = false;
+  ed.undo = []; ed.redo = []; ed.replay = null; ed.dirty = false; ed.sel = null;
   $('#library').hidden = true; $('#editor').hidden = false;
   $('#ed-title').textContent = meta.title;
   history.pushState({ note: id }, '', '#note=' + id);
@@ -424,12 +424,14 @@ function snapshot() {
 function undo() {
   commitText();
   if (!ed.undo.length) return;
+  ed.sel = null;
   ed.redo.push(JSON.stringify(ed.content.pages));
   ed.content.pages = JSON.parse(ed.undo.pop());
   changed(); buildPages(true);
 }
 function redo() {
   if (!ed.redo.length) return;
+  ed.sel = null;
   ed.undo.push(JSON.stringify(ed.content.pages));
   ed.content.pages = JSON.parse(ed.redo.pop());
   changed(); buildPages(true);
@@ -438,13 +440,19 @@ function redo() {
 // ---- Barre d'outils ----
 function renderToolbar() {
   document.querySelectorAll('#toolbar [data-tool]').forEach((b) => b.classList.toggle('active', b.dataset.tool === ed.tool));
-  document.body.classList.toggle('pen-cursor', ed.tool !== 'text');
+  document.body.classList.toggle('pen-cursor', ed.tool !== 'text' && ed.tool !== 'select');
   document.body.classList.toggle('text-cursor', ed.tool === 'text');
+  document.body.classList.toggle('select-cursor', ed.tool === 'select');
   const colors = $('#colors'), widths = $('#widths');
   if (ed.tool === 'pen' || ed.tool === 'text') {
     colors.replaceChildren(...R.INK_COLORS.map((c) => el('button', { class: 'swatch' + (c === ed.penColor ? ' active' : ''), style: `background:${R.css(c, 1)}`, title: 'Couleur', onclick: () => { ed.penColor = c; saveTools(); renderToolbar(); } })));
   } else if (ed.tool === 'highlighter') {
     colors.replaceChildren(...R.HIGHLIGHTER_COLORS.map((c) => el('button', { class: 'swatch' + (c === ed.hlColor ? ' active' : ''), style: `background:${R.css(c, 1)}`, onclick: () => { ed.hlColor = c; saveTools(); renderToolbar(); } })));
+  } else if (ed.tool === 'select') {
+    colors.replaceChildren(el('span', { class: 'hint' }, ed.sel
+      ? 'Glissez pour déplacer, tirez le coin pour agrandir. Suppr pour effacer.'
+      : 'Cliquez sur une photo ou un texte pour le déplacer.'),
+    ed.sel ? el('button', { class: 'chip', onclick: deleteSelected }, '🗑 Supprimer') : null);
   } else {
     colors.replaceChildren(
       el('button', { class: 'chip' + (ed.eraserMode === 'partial' ? ' active' : ''), onclick: () => { ed.eraserMode = 'partial'; saveTools(); renderToolbar(); } }, 'Partielle'),
@@ -463,7 +471,12 @@ function renderToolbar() {
   $('#undo').disabled = !ed.undo.length; $('#redo').disabled = !ed.redo.length;
 }
 
-function setTool(t) { commitText(); ed.tool = t; saveTools(); renderToolbar(); }
+function setTool(t) {
+  commitText(); if (t !== 'select') clearSel();
+  ed.tool = t; saveTools();
+  ed.pages.forEach((p) => { p.canvas.style.cursor = ''; });
+  renderToolbar();
+}
 document.querySelectorAll('#toolbar [data-tool]').forEach((b) => b.addEventListener('click', () => setTool(b.dataset.tool)));
 
 // ---- Pages ----
@@ -511,6 +524,7 @@ function renderPage(i) {
     getImage, pdfImage: page.pdf ? getPdfPage(page.pdf, p.canvas.width) : null, replay: ed.replay,
     exclude: ed.editingText && ed.editingText.page === i ? new Set([ed.editingText.id]) : null,
   });
+  if (ed.sel && ed.sel.page === i) drawSelFrame(ctx, p, i);
 }
 function renderAll() { ed.pages.forEach((p) => { p.stale = true; if (p.visible) renderPage(p.index); }); }
 listeners.add(() => { if (ed.id) renderAll(); });
@@ -553,7 +567,14 @@ $('#pages').addEventListener('pointerdown', (e) => {
   e.preventDefault();
   e.target.setPointerCapture(e.pointerId);
   const [x, y] = pagePoint(p, e);
-  if (ed.tool === 'text') { commitText(); startText(p.index, x, y); return; }
+  if (ed.tool === 'select') { commitText(); startSelect(p, e, x, y); return; }
+  if (ed.tool === 'text') {
+    commitText();
+    // Un texte ou une photo qu'on fait glisser se déplace ; un simple clic écrit.
+    const hit = itemAt(p.index, x, y);
+    if (hit) { startMove(p, e, x, y, hit, 'press'); return; }
+    startText(p.index, x, y); return;
+  }
   commitText();
   snapshot();
   Object.assign(gesture, { active: true, scroll: false, id: e.pointerId, page: p, points: [], pressure: 0, n: 0, changed: false });
@@ -594,7 +615,9 @@ function drawLive() {
 }
 
 $('#pages').addEventListener('pointermove', (e) => {
+  if (!gesture.active && ed.tool === 'select') { hoverCursor(e); return; }
   if (!gesture.active || e.pointerId !== gesture.id) return;
+  if (gesture.move) { e.preventDefault(); moveTo(e); return; }
   if (gesture.scroll) {
     const box = $('#pages'); box.scrollTop -= e.clientY - gesture.y; box.scrollLeft -= e.clientX - gesture.x;
     gesture.y = e.clientY; gesture.x = e.clientX; return;
@@ -612,6 +635,7 @@ function endGesture(e) {
   if (!gesture.active || e.pointerId !== gesture.id) return;
   gesture.active = false;
   if (gesture.scroll) return;
+  if (gesture.move) { endMove(e); return; }
   if (ed.tool === 'eraser') {
     if (!gesture.changed) ed.undo.pop(); else changed();
     renderToolbar(); return;
@@ -627,6 +651,150 @@ function endGesture(e) {
 }
 $('#pages').addEventListener('pointerup', endGesture);
 $('#pages').addEventListener('pointercancel', endGesture);
+
+
+// ---- Sélection et déplacement des photos et des zones de texte ----
+const SLOP = 5; // pixels avant qu'un appui devienne un glisser
+
+function textBox(pi, t) {
+  const ctx = ed.pages[pi].canvas.getContext('2d');
+  return { x: t.x, y: t.y, w: t.width, h: R.textHeight(ctx, t) };
+}
+function itemBox(pi, kind, item) {
+  return kind === 'image' ? { x: item.x, y: item.y, w: item.width, h: item.height } : textBox(pi, item);
+}
+function findItem(pi, kind, id) {
+  const page = ed.content.pages[pi]; if (!page) return null;
+  return (kind === 'image' ? page.images : page.texts).find((o) => o.id === id) || null;
+}
+/** Élément sous le point (le texte passe devant les photos, le dernier posé devant les autres). */
+function itemAt(pi, x, y) {
+  const page = ed.content.pages[pi], pad = 6;
+  const inBox = (b) => x >= b.x - pad && x <= b.x + b.w + pad && y >= b.y - pad && y <= b.y + b.h + pad;
+  for (let i = page.texts.length - 1; i >= 0; i--) if (inBox(textBox(pi, page.texts[i]))) return { kind: 'text', item: page.texts[i] };
+  for (let i = (page.images || []).length - 1; i >= 0; i--) if (inBox(itemBox(pi, 'image', page.images[i]))) return { kind: 'image', item: page.images[i] };
+  return null;
+}
+function handleR(p) { return 9 / (p.w / R.PAGE_W); }
+function selBox() {
+  const s = ed.sel; if (!s) return null;
+  const item = findItem(s.page, s.kind, s.id);
+  if (!item) { ed.sel = null; return null; }
+  return itemBox(s.page, s.kind, item);
+}
+function onHandle(p, x, y) {
+  if (!ed.sel || ed.sel.page !== p.index) return false;
+  const b = selBox(); if (!b) return false;
+  return Math.hypot(x - (b.x + b.w), y - (b.y + b.h)) <= handleR(p) * 1.6;
+}
+function drawSelFrame(ctx, p, i) {
+  const b = selBox(); if (!b) return;
+  const k = p.w / R.PAGE_W, px = 1 / k;
+  ctx.save();
+  ctx.strokeStyle = '#2F6FEB'; ctx.lineWidth = 1.5 * px; ctx.setLineDash([6 * px, 4 * px]);
+  ctx.strokeRect(b.x - 3 * px, b.y - 3 * px, b.w + 6 * px, b.h + 6 * px);
+  ctx.setLineDash([]); ctx.fillStyle = '#fff'; ctx.lineWidth = 2 * px;
+  ctx.beginPath(); ctx.arc(b.x + b.w, b.y + b.h, handleR(p), 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  ctx.restore();
+}
+function clearSel() {
+  if (!ed.sel) return;
+  const pi = ed.sel.page; ed.sel = null; renderPage(pi); renderToolbar();
+}
+function select(pi, kind, id) {
+  const old = ed.sel?.page;
+  ed.sel = { page: pi, kind, id };
+  if (old != null && old !== pi) renderPage(old);
+  renderPage(pi); renderToolbar();
+}
+function deleteSelected() {
+  const s = ed.sel; if (!s) return;
+  const page = ed.content.pages[s.page];
+  snapshot();
+  if (s.kind === 'image') page.images = page.images.filter((o) => o.id !== s.id);
+  else page.texts = page.texts.filter((o) => o.id !== s.id);
+  ed.sel = null; changed(); renderPage(s.page); renderToolbar();
+}
+function nudgeSel(key, d) {
+  const s = ed.sel; const item = s && findItem(s.page, s.kind, s.id); if (!item) return;
+  snapshot();
+  if (key === 'ArrowLeft') item.x -= d; else if (key === 'ArrowRight') item.x += d;
+  else if (key === 'ArrowUp') item.y -= d; else item.y += d;
+  clampItem(s.page, s.kind, item);
+  changed(); renderPage(s.page); renderToolbar();
+}
+/** Garde au moins un morceau de l'élément sur la page. */
+function clampItem(pi, kind, item) {
+  const b = itemBox(pi, kind, item), keep = 40;
+  item.x = +Math.min(R.PAGE_W - keep, Math.max(keep - b.w, item.x)).toFixed(2);
+  item.y = +Math.min(R.PAGE_H - keep, Math.max(keep - b.h, item.y)).toFixed(2);
+}
+
+function startSelect(p, e, x, y) {
+  if (onHandle(p, x, y)) {
+    const item = findItem(ed.sel.page, ed.sel.kind, ed.sel.id);
+    startMove(p, e, x, y, { kind: ed.sel.kind, item }, 'resize'); return;
+  }
+  const hit = itemAt(p.index, x, y);
+  if (!hit) { clearSel(); return; }
+  select(p.index, hit.kind, hit.item.id);
+  startMove(p, e, x, y, hit, 'move');
+}
+function startMove(p, e, x, y, hit, mode) {
+  const it = hit.item;
+  Object.assign(gesture, {
+    active: true, scroll: false, move: mode, id: e.pointerId, page: p, kind: hit.kind, item: it,
+    sx: x, sy: y, cx: e.clientX, cy: e.clientY, moved: false,
+    orig: { x: it.x, y: it.y, width: it.width, height: it.height, size: it.size },
+  });
+}
+function moveTo(e) {
+  const g = gesture;
+  if (!g.moved) {
+    if (Math.hypot(e.clientX - g.cx, e.clientY - g.cy) < SLOP) return;
+    g.moved = true;
+    snapshot();
+    if (g.move === 'press') g.move = 'move';
+  }
+  const [x, y] = pagePoint(g.page, e);
+  const dx = x - g.sx, dy = y - g.sy, it = g.item, o = g.orig;
+  if (g.move === 'resize') {
+    if (g.kind === 'image') {
+      const ratio = o.height / o.width;
+      const w = Math.max(40, o.width + Math.max(dx, dy / ratio));
+      it.width = +w.toFixed(2); it.height = +(w * ratio).toFixed(2);
+    } else {
+      it.width = +Math.max(80, Math.min(R.PAGE_W - it.x, o.width + dx)).toFixed(2);
+    }
+  } else {
+    it.x = o.x + dx; it.y = o.y + dy;
+    clampItem(g.page.index, g.kind, it);
+  }
+  if (!g.raf) g.raf = requestAnimationFrame(() => { g.raf = 0; renderPage(g.page.index); });
+}
+function endMove() {
+  const g = gesture, pi = g.page.index;
+  g.move = null;
+  cancelAnimationFrame(g.raf); g.raf = 0;
+  if (!g.moved) {
+    // Simple clic avec l'outil Texte : on écrit / modifie le texte comme avant.
+    if (ed.tool === 'text') startText(pi, g.sx, g.sy);
+    return;
+  }
+  changed(); renderPage(pi); renderToolbar();
+}
+function hoverCursor(e) {
+  const div = e.target.closest?.('.page'); if (!div || e.target.tagName !== 'CANVAS') return;
+  const p = ed.pages[+div.dataset.index]; const [x, y] = pagePoint(p, e);
+  e.target.style.cursor = onHandle(p, x, y) ? 'nwse-resize' : itemAt(p.index, x, y) ? 'move' : 'default';
+}
+$('#pages').addEventListener('dblclick', (e) => {
+  if (ed.tool !== 'select') return;
+  const div = e.target.closest?.('.page'); if (!div || e.target.tagName !== 'CANVAS') return;
+  const p = ed.pages[+div.dataset.index]; const [x, y] = pagePoint(p, e);
+  const hit = itemAt(p.index, x, y);
+  if (hit?.kind === 'text') { ed.sel = null; setTool('text'); startText(p.index, x, y); }
+});
 
 // ---- Gomme (comme sur Android : partielle ou trait entier) ----
 function segDist2(px, py, ax, ay, bx, by) {
@@ -717,7 +885,10 @@ $('#file-image').onchange = async (e) => {
     const pi = currentPageIndex();
     const w = Math.min(600, img.width), h = w * img.height / img.width;
     snapshot();
-    ed.content.pages[pi].images.push({ id: nextId(), asset: img.asset, x: (R.PAGE_W - w) / 2, y: Math.max(40, (R.PAGE_H - h) / 3), width: w, height: Math.min(h, R.PAGE_H - 80) });
+    const im = { id: nextId(), asset: img.asset, x: (R.PAGE_W - w) / 2, y: Math.max(40, (R.PAGE_H - h) / 3), width: w, height: Math.min(h, R.PAGE_H - 80) };
+    ed.content.pages[pi].images.push(im);
+    // La photo est sélectionnée pour qu'on puisse la placer tout de suite.
+    commitText(); ed.tool = 'select'; saveTools(); ed.sel = { page: pi, kind: 'image', id: im.id };
     changed(); renderPage(pi); renderToolbar();
   } catch { toast("Impossible d'ajouter cette image."); }
 };
@@ -772,7 +943,10 @@ document.addEventListener('keydown', (e) => {
   else if ((e.ctrlKey || e.metaKey) && (k === 'y' || (k === 'z' && e.shiftKey))) { e.preventDefault(); redo(); }
   else if (e.ctrlKey || e.metaKey || e.altKey) return;
   else if (k === 'p') setTool('pen'); else if (k === 'h') setTool('highlighter');
-  else if (k === 'e') setTool('eraser'); else if (k === 't') setTool('text');
+  else if (k === 'e') setTool('eraser'); else if (k === 't') setTool('text'); else if (k === 'v') setTool('select');
+  else if ((e.key === 'Delete' || e.key === 'Backspace') && ed.sel) { e.preventDefault(); deleteSelected(); }
+  else if (e.key === 'Escape' && ed.sel) clearSel();
+  else if (ed.sel && e.key.startsWith('Arrow')) { e.preventDefault(); nudgeSel(e.key, e.shiftKey ? 20 : 2); }
 });
 
 // ============ Démarrage ============

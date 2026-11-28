@@ -140,6 +140,7 @@ input[type=search], input[type=email], input[type=password], input[type=text], s
 .add-page { display: block; margin: 0 auto; }
 body.pen-cursor .page canvas { cursor: crosshair; }
 body.text-cursor .page canvas { cursor: text; }
+#toolbar .hint { font-size: 13px; color: var(--muted, #666); padding: 0 6px; }
 #audio-bar {
   display: flex; align-items: center; gap: 8px; padding: 6px 12px; background: var(--surface); border-bottom: 1px solid var(--line);
   flex-wrap: wrap;
