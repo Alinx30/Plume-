@@ -4,16 +4,16 @@ import PhotosUI
 import SwiftUI
 
 /// Fond d'une page (papier, PDF, photos, texte), affiché sous l'encre PencilKit.
+/// Les photos et textes qui débordent des pages voisines s'y affichent aussi : rien n'est coupé.
 final class PageView: UIView {
     private struct Background: Equatable {
-        var texts: [TextBox]
-        var images: [ImageItem]
-        var pdf: PdfRef?
+        /// La page et ses voisines, sans l'encre (gérée par PencilKit).
+        var pages: [Page]
+        var index: Int
         var style: PaperStyle
         var color: Int64
     }
 
-    private var page = Page()
     private var background: Background?
 
     override init(frame: CGRect) {
@@ -29,14 +29,19 @@ final class PageView: UIView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    func configure(page: Page, style: PaperStyle, color: Int64, scale: CGFloat) {
-        let bg = Background(texts: page.texts, images: page.images, pdf: page.pdf, style: style, color: color)
+    func configure(pages all: [Page], index: Int, style: PaperStyle, color: Int64, scale: CGFloat) {
+        var pages: [Page] = []
+        var local = 0
+        if let range = PageFlow.range(around: index, count: all.count) {
+            local = index - range.lowerBound
+            pages = range.map { Page(texts: all[$0].texts, images: all[$0].images, pdf: all[$0].pdf) }
+        }
+        let bg = Background(pages: pages, index: local, style: style, color: color)
         var redraw = bg != background
         if abs(contentScaleFactor - scale) > 0.01 {
             contentScaleFactor = scale
             redraw = true
         }
-        self.page = Page(texts: page.texts, images: page.images, pdf: page.pdf)
         background = bg
         layer.shadowPath = UIBezierPath(rect: bounds).cgPath
         if redraw { setNeedsDisplay() }
@@ -44,8 +49,8 @@ final class PageView: UIView {
 
     override func draw(_ rect: CGRect) {
         guard let ctx = UIGraphicsGetCurrentContext(), let bg = background else { return }
-        PageRenderer.drawPage(ctx, page: page, style: bg.style, color: bg.color,
-                              pixelWidth: PAGE_W * contentScaleFactor, blocking: false, ink: false) { [weak self] in
+        PageRenderer.drawFlowPage(ctx, pages: bg.pages, index: bg.index, style: bg.style, color: bg.color,
+                                  pixelWidth: PAGE_W * contentScaleFactor, blocking: false, ink: false) { [weak self] in
             self?.setNeedsDisplay()
         }
     }
@@ -209,7 +214,7 @@ final class EditorViewController: UIViewController, PKCanvasViewDelegate, PHPick
                 pageViews[i] = v
             }
             v.frame = CGRect(origin: InkBridge.pageOrigin(i), size: CGSize(width: PAGE_W, height: PAGE_H))
-            v.configure(page: content.pages[i], style: meta.paper, color: meta.paperColor, scale: renderScale)
+            v.configure(pages: content.pages, index: i, style: meta.paper, color: meta.paperColor, scale: renderScale)
         }
     }
 
@@ -441,14 +446,25 @@ final class EditorViewController: UIViewController, PKCanvasViewDelegate, PHPick
         let o = InkBridge.pageOrigin(idx)
         let x = cx - o.x, y = cy - o.y
         guard x >= 0, x <= PAGE_W, y >= 0, y <= PAGE_H else { return }
-        let page = content.pages[idx]
-        if let t = page.texts.last(where: { PageRenderer.textRect($0).insetBy(dx: -12, dy: -12).contains(CGPoint(x: x, y: y)) }) {
-            editText(page: idx, existing: t, x: x, y: y)
-        } else if let im = page.images.last(where: { CGRect(x: $0.x, y: $0.y, width: $0.width, height: $0.height).contains(CGPoint(x: x, y: y)) }) {
-            askRemoveImage(page: idx, id: im.id)
-        } else {
-            editText(page: idx, existing: nil, x: x, y: y)
+        // On cherche aussi dans les pages voisines : un texte ou une photo qui déborde se touche là où on le voit.
+        var near = [(idx, CGFloat(0))]
+        if idx > 0 { near.append((idx - 1, PageFlow.step)) }
+        if idx + 1 < content.pages.count { near.append((idx + 1, -PageFlow.step)) }
+        for (j, dy) in near {
+            let pt = CGPoint(x: x, y: y + dy)
+            if let t = content.pages[j].texts.last(where: { PageRenderer.textRect($0).insetBy(dx: -12, dy: -12).contains(pt) }) {
+                editText(page: j, existing: t, x: pt.x, y: pt.y)
+                return
+            }
         }
+        for (j, dy) in near {
+            let pt = CGPoint(x: x, y: y + dy)
+            if let im = content.pages[j].images.last(where: { CGRect(x: $0.x, y: $0.y, width: $0.width, height: $0.height).contains(pt) }) {
+                askRemoveImage(page: j, id: im.id)
+                return
+            }
+        }
+        editText(page: idx, existing: nil, x: x, y: y)
     }
 
     private func editText(page: Int, existing: TextBox?, x: CGFloat, y: CGFloat) {
@@ -487,9 +503,13 @@ final class EditorViewController: UIViewController, PKCanvasViewDelegate, PHPick
     private func updatePage(_ i: Int, _ change: (inout Page) -> Void) {
         guard content.pages.indices.contains(i) else { return }
         change(&content.pages[i])
+        // Un texte ou une photo qui dépasse de la dernière page fait apparaître la suivante.
+        let needed = PageFlow.pagesNeeded(content.pages)
+        let grew = content.pages.count < needed
+        while content.pages.count < needed { content.pages.append(Page()) }
         dirty = true
         saveNow()
-        updateVisiblePages()
+        if grew { updateContentSize() } else { updateVisiblePages() }
     }
 
     // MARK: - Photos

@@ -306,12 +306,13 @@ const thumbObserver = new IntersectionObserver((entries) => {
 async function drawThumb(canvas) {
   const note = repo.note(canvas.dataset.id); if (!note) return;
   const content = await repo.loadContent(note.id);
-  const page = content.pages[0] || {};
+  const pages = content.pages?.length ? content.pages : [{}];
+  const page = pages[0];
   const w = canvas.width = 240 * Math.min(2, devicePixelRatio || 1); canvas.height = Math.round(w * R.PAGE_H / R.PAGE_W);
   const draw = () => {
     if (!canvas.isConnected) { listeners.delete(draw); return; }
     const ctx = canvas.getContext('2d'); ctx.setTransform(w / R.PAGE_W, 0, 0, w / R.PAGE_W, 0, 0);
-    R.drawPage(ctx, page, note.paper, note.paperColor, { getImage, pdfImage: page.pdf ? getPdfPage(page.pdf, w) : null });
+    R.drawFlowPage(ctx, pages, 0, note.paper, note.paperColor, { getImage, pdfImage: page.pdf ? getPdfPage(page.pdf, w) : null });
   };
   listeners.add(draw); draw();
 }
@@ -452,7 +453,7 @@ function renderToolbar() {
     colors.replaceChildren(el('span', { class: 'hint' }, ed.sel
       ? 'Glissez pour déplacer, tirez le coin pour agrandir. Suppr pour effacer.'
       : 'Cliquez sur une photo ou un texte pour le déplacer.'),
-    ed.sel ? el('button', { class: 'chip', onclick: deleteSelected }, '🗑 Supprimer') : null);
+    ...(ed.sel ? [el('button', { class: 'chip', onclick: deleteSelected }, '🗑 Supprimer')] : []));
   } else {
     colors.replaceChildren(
       el('button', { class: 'chip' + (ed.eraserMode === 'partial' ? ' active' : ''), onclick: () => { ed.eraserMode = 'partial'; saveTools(); renderToolbar(); } }, 'Partielle'),
@@ -504,7 +505,10 @@ function buildPages(keepScroll = false) {
     canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr);
     const foot = el('div', { class: 'pfoot' }, `Page ${i + 1} / ${ed.content.pages.length}`,
       ed.content.pages.length > 1 ? el('button', { title: 'Supprimer cette page', onclick: () => deletePage(i) }, '🗑 Supprimer') : null);
-    const div = el('div', { class: 'page', 'data-index': i, style: `width:${w}px;height:${h}px` }, canvas, foot);
+    // L'espace entre les pages vaut PAGE_GAP, comme sur le téléphone : un trait qui dépasse
+    // d'une page continue au bon endroit sur la suivante.
+    const gap = Math.max(26, R.PAGE_GAP * w / R.PAGE_W);
+    const div = el('div', { class: 'page', 'data-index': i, style: `width:${w}px;height:${h}px;margin-bottom:${gap}px` }, canvas, foot);
     return { index: i, div, canvas, w, h, scale: canvas.width / R.PAGE_W, visible: false, stale: true };
   });
   box.replaceChildren(...ed.pages.map((p) => p.div), el('button', { class: 'add-page', onclick: addPage }, '＋ Ajouter une page'));
@@ -520,11 +524,57 @@ function renderPage(i) {
   const ctx = p.canvas.getContext('2d');
   ctx.setTransform(p.scale, 0, 0, p.scale, 0, 0);
   const page = ed.content.pages[i];
-  R.drawPage(ctx, page, ed.meta.paper, ed.meta.paperColor, {
+  // La page montre aussi ce qui déborde des pages voisines (rien n'est coupé en bas de page).
+  R.drawFlowPage(ctx, ed.content.pages, i, ed.meta.paper, ed.meta.paperColor, {
     getImage, pdfImage: page.pdf ? getPdfPage(page.pdf, p.canvas.width) : null, replay: ed.replay,
-    exclude: ed.editingText && ed.editingText.page === i ? new Set([ed.editingText.id]) : null,
+    exclude: ed.editingText ? new Set([ed.editingText.id]) : null,
   });
   if (ed.sel && ed.sel.page === i) drawSelFrame(ctx, p, i);
+}
+
+// ---- Débordement d'une page sur la suivante ----
+const measureCtx = document.createElement('canvas').getContext('2d');
+const textH = (t) => R.textHeight(measureCtx, t);
+
+/** Redessine la page et ses voisines (qui montrent ce qui en déborde). */
+function refresh(i) {
+  for (let j = Math.max(0, i - R.REACH); j <= Math.min(ed.pages.length - 1, i + R.REACH); j++) renderPage(j);
+}
+
+/** Ajoute des pages si du contenu dépasse de la dernière. Vrai si des pages ont été ajoutées. */
+function ensurePages() {
+  const needed = R.pagesNeeded(ed.content.pages, textH);
+  while (ed.content.pages.length < needed) ed.content.pages.push({ strokes: [], texts: [], images: [], pdf: null });
+  if (ed.pages.length === ed.content.pages.length) return false;
+  buildPages(true);
+  return true;
+}
+
+/** La page et ses voisines, avec le décalage pour passer un y de la page dans les coordonnées de la voisine. */
+function nearPages(pi) {
+  const out = [[pi, 0]];
+  if (pi > 0) out.push([pi - 1, R.PAGE_STEP]);
+  if (pi + 1 < ed.content.pages.length) out.push([pi + 1, -R.PAGE_STEP]);
+  return out;
+}
+
+/**
+ * Range l'élément dans la page où se trouve son milieu (une photo glissée sur la page suivante
+ * lui appartient désormais). Renvoie la page de l'élément.
+ */
+function rehome(pi, kind, item) {
+  const [top, bottom] = kind === 'stroke' ? R.strokeRange(item) : (() => { const b = itemBox(pi, kind, item); return [b.y, b.y + b.h]; })();
+  const target = Math.max(0, pi + R.pageShift((top + bottom) / 2));
+  if (target === pi) return pi;
+  while (ed.content.pages.length <= target) ed.content.pages.push({ strokes: [], texts: [], images: [], pdf: null });
+  const dy = (pi - target) * R.PAGE_STEP;
+  const key = kind === 'stroke' ? 'strokes' : kind === 'image' ? 'images' : 'texts';
+  const src = ed.content.pages[pi], dst = ed.content.pages[target];
+  src[key] = (src[key] || []).filter((o) => o !== item);
+  if (kind === 'stroke') item.points = item.points.map((v, k) => (k % 3 === 1 ? +(v + dy).toFixed(2) : v));
+  else item.y = +(item.y + dy).toFixed(2);
+  (dst[key] ||= []).push(item);
+  return target;
 }
 function renderAll() { ed.pages.forEach((p) => { p.stale = true; if (p.visible) renderPage(p.index); }); }
 listeners.add(() => { if (ed.id) renderAll(); });
@@ -583,6 +633,7 @@ $('#pages').addEventListener('pointerdown', (e) => {
   if (p.stale) { p.visible = true; renderPage(p.index); }
   base.getContext('2d').drawImage(p.canvas, 0, 0);
   gesture.base = base;
+  gesture.bases = {};
   gesture.line = false;
   addPoint(e);
   armHold(e);
@@ -644,9 +695,29 @@ function drawLive() {
   gesture.raf = 0;
   if (!gesture.active || !gesture.base) return;
   const p = gesture.page, ctx = p.canvas.getContext('2d');
+  const s = liveStroke();
   ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.drawImage(gesture.base, 0, 0);
   ctx.setTransform(p.scale, 0, 0, p.scale, 0, 0);
-  R.drawStroke(ctx, liveStroke());
+  R.drawStroke(ctx, s);
+  // Le trait qui dépasse de la page se dessine aussi sur la page voisine, en direct.
+  const [top, bottom] = R.strokeRange(s);
+  const from = Math.max(0, p.index + Math.floor(top / R.PAGE_STEP));
+  const to = Math.min(ed.pages.length - 1, p.index + Math.floor(bottom / R.PAGE_STEP));
+  for (let j = from; j <= to; j++) {
+    if (j === p.index) continue;
+    const q = ed.pages[j];
+    gesture.bases ||= {};
+    if (!gesture.bases[j]) {
+      q.visible = true; renderPage(j);
+      const b = document.createElement('canvas'); b.width = q.canvas.width; b.height = q.canvas.height;
+      b.getContext('2d').drawImage(q.canvas, 0, 0);
+      gesture.bases[j] = b;
+    }
+    const qc = q.canvas.getContext('2d');
+    qc.setTransform(1, 0, 0, 1, 0, 0); qc.drawImage(gesture.bases[j], 0, 0);
+    qc.setTransform(q.scale, 0, 0, q.scale, 0, (p.index - j) * R.PAGE_STEP * q.scale);
+    R.drawStroke(qc, s);
+  }
 }
 
 $('#pages').addEventListener('pointermove', (e) => {
@@ -682,12 +753,14 @@ function endGesture(e) {
     renderToolbar(); return;
   }
   cancelAnimationFrame(gesture.raf); gesture.raf = 0;
-  if (gesture.points.length < 3) { ed.undo.pop(); renderPage(gesture.page.index); return; }
+  if (gesture.points.length < 3) { ed.undo.pop(); refresh(gesture.page.index); return; }
   const s = liveStroke();
   const stroke = { id: nextId(), tool: s.tool, color: s.color, width: +s.width.toFixed(3), points: gesture.points, rec: null, t: -1 };
   ed.content.pages[gesture.page.index].strokes.push(stroke);
-  gesture.base = null;
-  renderPage(gesture.page.index);
+  // Un trait qui passe sur la page suivante est rangé dans la page où se trouve son milieu.
+  const owner = rehome(gesture.page.index, 'stroke', stroke);
+  gesture.base = null; gesture.bases = null;
+  if (!ensurePages()) { refresh(gesture.page.index); if (owner !== gesture.page.index) refresh(owner); }
   changed(); renderToolbar();
 }
 $('#pages').addEventListener('pointerup', endGesture);
@@ -710,10 +783,18 @@ function findItem(pi, kind, id) {
 }
 /** Élément sous le point (le texte passe devant les photos, le dernier posé devant les autres). */
 function itemAt(pi, x, y) {
-  const page = ed.content.pages[pi], pad = 6;
-  const inBox = (b) => x >= b.x - pad && x <= b.x + b.w + pad && y >= b.y - pad && y <= b.y + b.h + pad;
-  for (let i = page.texts.length - 1; i >= 0; i--) if (inBox(textBox(pi, page.texts[i]))) return { kind: 'text', item: page.texts[i] };
-  for (let i = (page.images || []).length - 1; i >= 0; i--) if (inBox(itemBox(pi, 'image', page.images[i]))) return { kind: 'image', item: page.images[i] };
+  const pad = 6;
+  // On cherche aussi dans les pages voisines : une photo qui déborde se touche là où on la voit.
+  for (const kind of ['text', 'image']) {
+    for (const [j, dy] of nearPages(pi)) {
+      const list = (kind === 'text' ? ed.content.pages[j].texts : ed.content.pages[j].images) || [];
+      const yy = y + dy;
+      for (let i = list.length - 1; i >= 0; i--) {
+        const b = itemBox(j, kind, list[i]);
+        if (x >= b.x - pad && x <= b.x + b.w + pad && yy >= b.y - pad && yy <= b.y + b.h + pad) return { kind, item: list[i], page: j };
+      }
+    }
+  }
   return null;
 }
 function handleR(p) { return 9 / (p.w / R.PAGE_W); }
@@ -754,7 +835,7 @@ function deleteSelected() {
   snapshot();
   if (s.kind === 'image') page.images = page.images.filter((o) => o.id !== s.id);
   else page.texts = page.texts.filter((o) => o.id !== s.id);
-  ed.sel = null; changed(); renderPage(s.page); renderToolbar();
+  ed.sel = null; changed(); refresh(s.page); renderToolbar();
 }
 function nudgeSel(key, d) {
   const s = ed.sel; const item = s && findItem(s.page, s.kind, s.id); if (!item) return;
@@ -762,29 +843,37 @@ function nudgeSel(key, d) {
   if (key === 'ArrowLeft') item.x -= d; else if (key === 'ArrowRight') item.x += d;
   else if (key === 'ArrowUp') item.y -= d; else item.y += d;
   clampItem(s.page, s.kind, item);
-  changed(); renderPage(s.page); renderToolbar();
+  s.page = rehome(s.page, s.kind, item);
+  changed();
+  if (!ensurePages()) { refreshItem(s.page, s.kind, item); refresh(s.page); }
+  renderToolbar();
 }
-/** Garde au moins un morceau de l'élément sur la page. */
+/**
+ * Garde au moins un morceau de l'élément dans la largeur de la page. En hauteur, il peut passer
+ * sur les pages voisines (il continue sur la page suivante), sans sortir du document.
+ */
 function clampItem(pi, kind, item) {
   const b = itemBox(pi, kind, item), keep = 40;
   item.x = +Math.min(R.PAGE_W - keep, Math.max(keep - b.w, item.x)).toFixed(2);
-  item.y = +Math.min(R.PAGE_H - keep, Math.max(keep - b.h, item.y)).toFixed(2);
+  const minY = keep - b.h - pi * R.PAGE_STEP;
+  const maxY = (ed.content.pages.length - pi) * R.PAGE_STEP - keep;
+  item.y = +Math.min(maxY, Math.max(minY, item.y)).toFixed(2);
 }
 
 function startSelect(p, e, x, y) {
   if (onHandle(p, x, y)) {
     const item = findItem(ed.sel.page, ed.sel.kind, ed.sel.id);
-    startMove(p, e, x, y, { kind: ed.sel.kind, item }, 'resize'); return;
+    startMove(p, e, x, y, { kind: ed.sel.kind, item, page: ed.sel.page }, 'resize'); return;
   }
   const hit = itemAt(p.index, x, y);
   if (!hit) { clearSel(); return; }
-  select(p.index, hit.kind, hit.item.id);
+  select(hit.page, hit.kind, hit.item.id);
   startMove(p, e, x, y, hit, 'move');
 }
 function startMove(p, e, x, y, hit, mode) {
   const it = hit.item;
   Object.assign(gesture, {
-    active: true, scroll: false, move: mode, id: e.pointerId, page: p, kind: hit.kind, item: it,
+    active: true, scroll: false, move: mode, id: e.pointerId, page: p, owner: hit.page ?? p.index, kind: hit.kind, item: it,
     sx: x, sy: y, cx: e.clientX, cy: e.clientY, moved: false,
     orig: { x: it.x, y: it.y, width: it.width, height: it.height, size: it.size },
   });
@@ -809,9 +898,16 @@ function moveTo(e) {
     }
   } else {
     it.x = o.x + dx; it.y = o.y + dy;
-    clampItem(g.page.index, g.kind, it);
+    clampItem(g.owner, g.kind, it);
   }
-  if (!g.raf) g.raf = requestAnimationFrame(() => { g.raf = 0; renderPage(g.page.index); });
+  if (!g.raf) g.raf = requestAnimationFrame(() => { g.raf = 0; refreshItem(g.owner, g.kind, it); });
+}
+/** Redessine les pages que touche l'élément (il peut s'étendre sur plusieurs pages). */
+function refreshItem(pi, kind, item) {
+  const b = itemBox(pi, kind, item);
+  const from = Math.max(0, pi + Math.floor(b.y / R.PAGE_STEP) - 1);
+  const to = Math.min(ed.pages.length - 1, pi + Math.floor((b.y + b.h) / R.PAGE_STEP) + 1);
+  for (let j = from; j <= to; j++) renderPage(j);
 }
 function endMove() {
   const g = gesture, pi = g.page.index;
@@ -822,7 +918,12 @@ function endMove() {
     if (ed.tool === 'text') startText(pi, g.sx, g.sy);
     return;
   }
-  changed(); renderPage(pi); renderToolbar();
+  // Posé sur une autre page, l'élément lui appartient désormais.
+  const owner = rehome(g.owner, g.kind, g.item);
+  if (ed.sel && ed.sel.id === g.item.id) ed.sel.page = owner;
+  changed();
+  if (!ensurePages()) { refreshItem(owner, g.kind, g.item); refresh(owner); }
+  renderToolbar();
 }
 function hoverCursor(e) {
   const div = e.target.closest?.('.page'); if (!div || e.target.tagName !== 'CANVAS') return;
@@ -865,6 +966,10 @@ function erasePartial(s, x, y, r) {
   return pieces;
 }
 function eraseAt(pi, x, y) {
+  // Gomme aussi ce qui déborde des pages voisines, là où on le voit.
+  for (const [j, dy] of nearPages(pi)) eraseOnPage(j, x, y + dy);
+}
+function eraseOnPage(pi, x, y) {
   const page = ed.content.pages[pi];
   const r = ed.eraserSize;
   let any = false; const out = [];
@@ -876,14 +981,17 @@ function eraseAt(pi, x, y) {
   const ctx = ed.pages[pi].canvas.getContext('2d');
   const texts = page.texts.filter((t) => !(x >= t.x - r && x <= t.x + t.width + r && y >= t.y - r && y <= t.y + R.textHeight(ctx, t) + r));
   if (texts.length !== page.texts.length) any = true;
-  if (any) { page.strokes = out; page.texts = texts; gesture.changed = true; renderPage(pi); }
+  if (any) { page.strokes = out; page.texts = texts; gesture.changed = true; refresh(pi); }
 }
 
 // ---- Texte ----
 function startText(pi, x, y) {
-  const page = ed.content.pages[pi];
-  const ctx = ed.pages[pi].canvas.getContext('2d');
-  let t = page.texts.find((b) => x >= b.x && x <= b.x + b.width && y >= b.y && y <= b.y + R.textHeight(ctx, b));
+  // Un texte qui déborde d'une page voisine se modifie là où on le voit.
+  let t = null;
+  for (const [j, dy] of nearPages(pi)) {
+    t = ed.content.pages[j].texts.find((b) => x >= b.x && x <= b.x + b.width && y + dy >= b.y && y + dy <= b.y + textH(b));
+    if (t) { pi = j; y += dy; break; }
+  }
   const isNew = !t;
   if (!t) t = { id: nextId(), x: Math.min(x, R.PAGE_W - 200), y: Math.max(0, y - 18), width: Math.min(560, R.PAGE_W - Math.min(x, R.PAGE_W - 200) - 40), text: '', size: 30, color: ed.penColor };
   const p = ed.pages[pi], k = p.w / R.PAGE_W;
@@ -894,7 +1002,7 @@ function startText(pi, x, y) {
   ta.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); commitText(); } e.stopPropagation(); });
   ed.editingText = { page: pi, id: t.id, box: t, isNew, ta };
   p.div.append(ta); fit();
-  renderPage(pi);
+  refresh(pi);
   ta.focus(); setTimeout(() => ta.focus());
 }
 
@@ -913,7 +1021,8 @@ function commitText() {
     else page.texts.push({ ...e.box, text });
     changed();
   }
-  renderPage(e.page); renderToolbar();
+  if (!ensurePages()) refresh(e.page);
+  renderToolbar();
 }
 
 // ---- Photos ----

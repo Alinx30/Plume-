@@ -19,6 +19,7 @@ import com.alinx.plume.data.Page
 import com.alinx.plume.data.Recording
 import com.alinx.plume.data.Stroke
 import com.alinx.plume.data.TextBox
+import com.alinx.plume.render.PageFlow
 import com.alinx.plume.render.PageRenderer
 import kotlin.math.max
 import kotlin.math.min
@@ -51,8 +52,8 @@ data class Selection(
     val ids: Set<Long> get() = strokeIds + textIds + imageIds
 }
 
-/** Photo ou zone de texte touchée. */
-data class ItemHit(val isText: Boolean, val id: Long)
+/** Photo ou zone de texte touchée, sur la page à laquelle elle appartient. */
+data class ItemHit(val isText: Boolean, val id: Long, val page: Int)
 
 /** Zone de texte en cours de saisie. */
 data class EditingText(
@@ -126,8 +127,25 @@ class EditorState(initial: NoteContent) {
     }
 
     /** Trait enregistré le plus proche du point, pour sauter à ce moment de l'audio. */
-    fun recordedStrokeAt(pageIdx: Int, x: Float, y: Float, rec: String): Stroke? =
-        pages[pageIdx].strokes.lastOrNull { it.rec == rec && it.t >= 0 && strokeHits(it, x, y, 18f) }
+    fun recordedStrokeAt(pageIdx: Int, x: Float, y: Float, rec: String): Stroke? {
+        for ((i, dy) in nearPages(pageIdx)) {
+            pages[i].strokes.lastOrNull { it.rec == rec && it.t >= 0 && strokeHits(it, x, y + dy, 18f) }?.let { return it }
+        }
+        return null
+    }
+
+    /**
+     * La page et ses voisines, avec le décalage à ajouter à un y de la page pour l'avoir
+     * en coordonnées de la voisine : un trait qui déborde d'une page voisine se touche
+     * (gomme, lasso, texte) là où on le voit.
+     */
+    private fun nearPages(pageIdx: Int): List<Pair<Int, Float>> {
+        val out = ArrayList<Pair<Int, Float>>(3)
+        out.add(pageIdx to 0f)
+        if (pageIdx - 1 >= 0) out.add(pageIdx - 1 to PageFlow.PAGE_STEP)
+        if (pageIdx + 1 < pages.size) out.add(pageIdx + 1 to -PageFlow.PAGE_STEP)
+        return out
+    }
 
     var version by mutableIntStateOf(0)
         private set
@@ -136,9 +154,10 @@ class EditorState(initial: NoteContent) {
     var canRedo by mutableStateOf(false)
         private set
 
-    private val undoStack = ArrayDeque<Pair<Int, Page>>()
-    private val redoStack = ArrayDeque<Pair<Int, Page>>()
-    private var gestureBefore: Pair<Int, Page>? = null
+    // Chaque entrée garde l'état d'avant des pages modifiées (plusieurs quand un élément change de page).
+    private val undoStack = ArrayDeque<List<Pair<Int, Page>>>()
+    private val redoStack = ArrayDeque<List<Pair<Int, Page>>>()
+    private var gestureBefore: List<Pair<Int, Page>>? = null
 
     init {
         ensureTrailingPage()
@@ -159,33 +178,71 @@ class EditorState(initial: NoteContent) {
         version++
     }
 
+    /**
+     * Garde une page blanche après le dernier contenu, et assez de pages pour montrer
+     * ce qui déborde de la dernière (un trait ou une photo qui continue plus bas).
+     */
     private fun ensureTrailingPage() {
-        if (pages.last().hasContent()) pages.add(Page())
+        val needed = PageFlow.pagesNeeded(pages) + 1
+        while (pages.size < needed) pages.add(Page())
+    }
+
+    private fun ensurePages(count: Int) {
+        while (pages.size < count) pages.add(Page())
     }
 
     private fun edit(pageIdx: Int, transform: (Page) -> Page) {
         val before = pages[pageIdx]
         val after = transform(before)
         if (after == before) return
-        undoStack.addLast(pageIdx to before)
+        editPages(mapOf(pageIdx to after))
+    }
+
+    /** Modifie plusieurs pages d'un coup, avec un seul « annuler ». */
+    private fun editPages(changes: Map<Int, Page>) {
+        val real = changes.filter { (i, p) -> pages[i] != p }
+        if (real.isEmpty()) return
+        undoStack.addLast(real.keys.map { it to pages[it] })
         redoStack.clear()
-        pages[pageIdx] = after
+        for ((i, p) in real) pages[i] = p
         ensureTrailingPage()
         changed()
     }
 
-    fun addStroke(pageIdx: Int, s: Stroke) = edit(pageIdx) { it.copy(strokes = it.strokes + s) }
+    /** Page à laquelle appartient un élément dont le centre vertical est cy (coordonnées de la page). */
+    private fun ownerPage(pageIdx: Int, cy: Float): Int = (pageIdx + PageFlow.pageShift(cy)).coerceAtLeast(0)
+
+    /**
+     * Ajoute le trait à la page où se trouve son milieu : un trait commencé en bas d'une page
+     * et fini sur la suivante reste entier et s'affiche sur les deux pages.
+     */
+    fun addStroke(pageIdx: Int, s: Stroke) {
+        if (s.points.size < 3) return
+        val target = ownerPage(pageIdx, PageFlow.strokeCenterY(s))
+        if (target == pageIdx) {
+            edit(pageIdx) { it.copy(strokes = it.strokes + s) }
+            return
+        }
+        ensurePages(target + 1)
+        val dy = (pageIdx - target) * PageFlow.PAGE_STEP
+        val moved = s.copy(points = shiftY(s.points, dy))
+        editPages(mapOf(target to pages[target].let { it.copy(strokes = it.strokes + moved) }))
+    }
+
+    private fun shiftY(points: List<Float>, dy: Float): List<Float> =
+        if (dy == 0f) points else points.mapIndexed { i, v -> if (i % 3 == 1) v + dy else v }
 
     /** Début d'une modification continue (gomme) : un seul « annuler » pour tout le geste. */
     fun beginGesture(pageIdx: Int) {
-        gestureBefore = pageIdx to pages[pageIdx]
+        gestureBefore = nearPages(pageIdx).map { (i, _) -> i to pages[i] }
     }
 
     fun endGesture() {
-        val (idx, before) = gestureBefore ?: return
+        val before = gestureBefore ?: return
         gestureBefore = null
-        if (before != pages[idx]) {
-            undoStack.addLast(idx to before)
+        val changedPages = before.filter { (i, p) -> i < pages.size && p != pages[i] }
+        if (changedPages.isNotEmpty()) {
+            undoStack.addLast(changedPages)
             redoStack.clear()
             changed()
         }
@@ -193,17 +250,19 @@ class EditorState(initial: NoteContent) {
 
     fun undo() {
         clearSelection(); commitText()
-        val (i, p) = undoStack.removeLastOrNull() ?: return
-        redoStack.addLast(i to pages[i])
-        pages[i] = p
+        val entry = undoStack.removeLastOrNull() ?: return
+        ensurePages((entry.maxOfOrNull { it.first } ?: 0) + 1)
+        redoStack.addLast(entry.map { (i, _) -> i to pages[i] })
+        for ((i, p) in entry) pages[i] = p
         changed()
     }
 
     fun redo() {
         clearSelection(); commitText()
-        val (i, p) = redoStack.removeLastOrNull() ?: return
-        undoStack.addLast(i to pages[i])
-        pages[i] = p
+        val entry = redoStack.removeLastOrNull() ?: return
+        ensurePages((entry.maxOfOrNull { it.first } ?: 0) + 1)
+        undoStack.addLast(entry.map { (i, _) -> i to pages[i] })
+        for ((i, p) in entry) pages[i] = p
         ensureTrailingPage()
         changed()
     }
@@ -226,16 +285,25 @@ class EditorState(initial: NoteContent) {
 
     fun clearPage(pageIdx: Int) = edit(pageIdx) { Page() }
 
-    /** Contenu à sauvegarder : sans les pages vides de fin (on en garde au moins une). */
+    /**
+     * Contenu à sauvegarder : sans les pages vides de fin (on en garde au moins une),
+     * sauf celles où continue un trait ou une photo de la page d'avant.
+     */
     fun toContent(): NoteContent {
         val list = pages.toMutableList()
-        while (list.size > 1 && !list.last().hasContent()) list.removeAt(list.size - 1)
+        val keep = max(1, PageFlow.pagesNeeded(list))
+        while (list.size > keep && !list.last().hasContent()) list.removeAt(list.size - 1)
         return NoteContent(list, recordings.toList())
     }
 
     // ---- Gomme ----
 
     fun eraseAt(pageIdx: Int, x: Float, y: Float, radius: Float) {
+        // Gomme aussi ce qui déborde des pages voisines, là où on le voit.
+        for ((i, dy) in nearPages(pageIdx)) eraseOnPage(i, x, y + dy, radius)
+    }
+
+    private fun eraseOnPage(pageIdx: Int, x: Float, y: Float, radius: Float) {
         val page = pages[pageIdx]
         val newPage = when (eraserMode) {
             EraserMode.STROKE -> page.copy(
@@ -334,13 +402,35 @@ class EditorState(initial: NoteContent) {
     fun selectWithLasso(pageIdx: Int, poly: List<Float>) {
         clearSelection()
         if (poly.size < 9) return
-        val page = pages[pageIdx]
-        val strokes = page.strokes.filter { s ->
-            val n = s.points.size / 3
-            var inCount = 0
-            for (i in 0 until n) if (pointInPolygon(s.points[i * 3], s.points[i * 3 + 1], poly)) inCount++
-            n > 0 && inCount * 2 >= n
+        // Le lasso peut entourer ce qui déborde d'une page voisine : on prend la page
+        // dont il entoure le plus d'éléments.
+        var best: Triple<Int, List<Float>, Int>? = null
+        for ((i, dy) in nearPages(pageIdx)) {
+            val shifted = shiftY(poly, dy)
+            val n = lassoCount(i, shifted)
+            if (n > 0 && (best == null || n > best.third)) best = Triple(i, shifted, n)
         }
+        val (target, shifted) = best ?: return
+        selectWithLassoOn(target, shifted)
+    }
+
+    private fun lassoCount(pageIdx: Int, poly: List<Float>): Int {
+        val page = pages[pageIdx]
+        return page.strokes.count { strokeInLasso(it, poly) } +
+            page.texts.count { t -> val b = textBounds(t); pointInPolygon((b.left + b.right) / 2f, (b.top + b.bottom) / 2f, poly) } +
+            page.images.count { im -> pointInPolygon(im.x + im.width / 2f, im.y + im.height / 2f, poly) }
+    }
+
+    private fun strokeInLasso(s: Stroke, poly: List<Float>): Boolean {
+        val n = s.points.size / 3
+        var inCount = 0
+        for (i in 0 until n) if (pointInPolygon(s.points[i * 3], s.points[i * 3 + 1], poly)) inCount++
+        return n > 0 && inCount * 2 >= n
+    }
+
+    private fun selectWithLassoOn(pageIdx: Int, poly: List<Float>) {
+        val page = pages[pageIdx]
+        val strokes = page.strokes.filter { strokeInLasso(it, poly) }
         val texts = page.texts.filter { t ->
             val b = textBounds(t)
             pointInPolygon((b.left + b.right) / 2f, (b.top + b.bottom) / 2f, poly)
@@ -379,9 +469,13 @@ class EditorState(initial: NoteContent) {
         if (selDx == 0f && selDy == 0f && selScale == 1f) return
         val ax = s.bounds.left; val ay = s.bounds.top
         val dx = selDx; val dy = selDy; val k = selScale
+        // Posée plus bas (ou plus haut), la sélection passe à la page où se trouve son milieu.
+        val newCenter = ay + dy + s.bounds.height * k / 2f
+        val target = ownerPage(s.page, newCenter)
+        val shift = (s.page - target) * PageFlow.PAGE_STEP
         fun tx(x: Float) = ax + dx + (x - ax) * k
         fun ty(y: Float) = ay + dy + (y - ay) * k
-        edit(s.page) { page ->
+        val transformed = pages[s.page].let { page ->
             page.copy(
                 strokes = page.strokes.map { st ->
                     if (st.id !in s.strokeIds) st else {
@@ -403,7 +497,28 @@ class EditorState(initial: NoteContent) {
             )
         }
         selDx = 0f; selDy = 0f; selScale = 1f
-        setSelection(s.page, s.strokeIds, s.textIds, s.imageIds)
+        if (target == s.page) {
+            editPages(mapOf(s.page to transformed))
+        } else {
+            ensurePages(target + 1)
+            val src = transformed
+            val dst = pages[target]
+            editPages(
+                mapOf(
+                    s.page to src.copy(
+                        strokes = src.strokes.filterNot { it.id in s.strokeIds },
+                        texts = src.texts.filterNot { it.id in s.textIds },
+                        images = src.images.filterNot { it.id in s.imageIds },
+                    ),
+                    target to dst.copy(
+                        strokes = dst.strokes + src.strokes.filter { it.id in s.strokeIds }.map { it.copy(points = shiftY(it.points, shift)) },
+                        texts = dst.texts + src.texts.filter { it.id in s.textIds }.map { it.copy(y = it.y + shift) },
+                        images = dst.images + src.images.filter { it.id in s.imageIds }.map { it.copy(y = it.y + shift) },
+                    ),
+                )
+            )
+        }
+        setSelection(target, s.strokeIds, s.textIds, s.imageIds)
     }
 
     fun deleteSelection() {
@@ -453,18 +568,24 @@ class EditorState(initial: NoteContent) {
 
     /** Photo ou zone de texte sous le point (le texte passe devant, le dernier posé devant les autres). */
     fun itemAt(pageIdx: Int, x: Float, y: Float): ItemHit? {
-        val page = pages.getOrNull(pageIdx) ?: return null
-        page.texts.lastOrNull { textBounds(it).contains(x, y, 10f) }?.let { return ItemHit(true, it.id) }
-        page.images.lastOrNull { imageBounds(it).contains(x, y, 6f) }?.let { return ItemHit(false, it.id) }
+        if (pageIdx !in pages.indices) return null
+        for ((i, dy) in nearPages(pageIdx)) {
+            val page = pages[i]
+            page.texts.lastOrNull { textBounds(it).contains(x, y + dy, 10f) }?.let { return ItemHit(true, it.id, i) }
+        }
+        for ((i, dy) in nearPages(pageIdx)) {
+            val page = pages[i]
+            page.images.lastOrNull { imageBounds(it).contains(x, y + dy, 6f) }?.let { return ItemHit(false, it.id, i) }
+        }
         return null
     }
 
     /** Sélectionne une seule photo ou zone de texte, pour la déplacer au doigt ou au stylet. */
-    fun selectItem(pageIdx: Int, hit: ItemHit) {
+    fun selectItem(hit: ItemHit) {
         commitText()
         clearSelection()
-        if (hit.isText) setSelection(pageIdx, emptySet(), setOf(hit.id), emptySet())
-        else setSelection(pageIdx, emptySet(), emptySet(), setOf(hit.id))
+        if (hit.isText) setSelection(hit.page, emptySet(), setOf(hit.id), emptySet())
+        else setSelection(hit.page, emptySet(), emptySet(), setOf(hit.id))
     }
 
     /** Pose une photo au centre de la page et la sélectionne pour qu'on puisse la placer. */
@@ -496,15 +617,21 @@ class EditorState(initial: NoteContent) {
 
     // ---- Texte ----
 
-    fun textAt(pageIdx: Int, x: Float, y: Float): TextBox? =
-        pages[pageIdx].texts.lastOrNull { textBounds(it).contains(x, y, 8f) }
+    /** Zone de texte sous le point, avec sa page (elle peut déborder d'une page voisine). */
+    fun textAt(pageIdx: Int, x: Float, y: Float): Pair<Int, TextBox>? {
+        for ((i, dy) in nearPages(pageIdx)) {
+            pages[i].texts.lastOrNull { textBounds(it).contains(x, y + dy, 8f) }?.let { return i to it }
+        }
+        return null
+    }
 
     /** Ouvre une zone de texte : existante si on touche du texte, sinon nouvelle. */
     fun startText(pageIdx: Int, x: Float, y: Float) {
         commitText()
-        val existing = textAt(pageIdx, x, y)
-        if (existing != null) {
-            editing = EditingText(pageIdx, existing.id, existing.x, existing.y, existing.width, existing.size, existing.color, false)
+        val found = textAt(pageIdx, x, y)
+        if (found != null) {
+            val (owner, existing) = found
+            editing = EditingText(owner, existing.id, existing.x, existing.y, existing.width, existing.size, existing.color, false)
             editingValue = TextFieldValue(existing.text, androidx.compose.ui.text.TextRange(existing.text.length))
         } else {
             val w = min(560f, PAGE_W - x - 30f).coerceAtLeast(160f)

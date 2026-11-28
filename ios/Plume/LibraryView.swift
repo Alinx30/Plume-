@@ -39,7 +39,7 @@ final class Thumbnails {
         let id = meta.id, style = meta.paper, color = meta.paperColor
         let img = await Task.detached(priority: .utility) { () -> UIImage in
             let content = pending ?? NoteStore.readContent(id)
-            return PageRenderer.thumbnail(page: content.pages.first ?? Page(), style: style, color: color, width: 220)
+            return PageRenderer.thumbnail(pages: content.pages, style: style, color: color, width: 220)
         }.value
         cache.setObject(img, forKey: key)
         return img

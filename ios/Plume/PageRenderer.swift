@@ -142,6 +142,31 @@ enum PageRenderer {
     ///   - ink: dessiner aussi l'encre (miniatures, export). Dans l'éditeur, l'encre est gérée par PencilKit.
     static func drawPage(_ ctx: CGContext, page: Page, style: PaperStyle, color: Int64,
                          pixelWidth: CGFloat, blocking: Bool, ink: Bool, onReady: (() -> Void)? = nil) {
+        drawBackground(ctx, page: page, style: style, color: color, pixelWidth: pixelWidth, blocking: blocking, onReady: onReady)
+        drawContent(ctx, page: page, pixelWidth: pixelWidth, blocking: blocking, ink: ink, onReady: onReady)
+    }
+
+    /// Dessine la page `index` avec ce qui déborde des pages voisines : une photo, un texte ou un
+    /// trait qui dépasse du bas d'une page continue en haut de la suivante.
+    static func drawFlowPage(_ ctx: CGContext, pages: [Page], index: Int, style: PaperStyle, color: Int64,
+                             pixelWidth: CGFloat, blocking: Bool, ink: Bool, onReady: (() -> Void)? = nil) {
+        let page = pages.indices.contains(index) ? pages[index] : Page()
+        ctx.saveGState()
+        ctx.clip(to: CGRect(x: 0, y: 0, width: PAGE_W, height: PAGE_H))
+        drawBackground(ctx, page: page, style: style, color: color, pixelWidth: pixelWidth, blocking: blocking, onReady: onReady)
+        if let range = PageFlow.range(around: index, count: pages.count) {
+            for i in range {
+                ctx.saveGState()
+                ctx.translateBy(x: 0, y: CGFloat(i - index) * PageFlow.step)
+                drawContent(ctx, page: pages[i], pixelWidth: pixelWidth, blocking: blocking, ink: ink, onReady: onReady)
+                ctx.restoreGState()
+            }
+        }
+        ctx.restoreGState()
+    }
+
+    static func drawBackground(_ ctx: CGContext, page: Page, style: PaperStyle, color: Int64,
+                               pixelWidth: CGFloat, blocking: Bool, onReady: (() -> Void)? = nil) {
         if let pdf = page.pdf {
             ctx.setFillColor(UIColor.white.cgColor)
             ctx.fill(CGRect(x: 0, y: 0, width: PAGE_W, height: PAGE_H))
@@ -151,6 +176,10 @@ enum PageRenderer {
         } else {
             drawPaper(ctx, style: style, color: color)
         }
+    }
+
+    static func drawContent(_ ctx: CGContext, page: Page, pixelWidth: CGFloat, blocking: Bool, ink: Bool,
+                            onReady: (() -> Void)? = nil) {
         for im in page.images {
             let rect = CGRect(x: im.x, y: im.y, width: im.width, height: im.height)
             let px = max(64, pixelWidth * CGFloat(im.width) / PAGE_W)
@@ -330,7 +359,7 @@ enum PageRenderer {
 
     // MARK: - Miniatures et export
 
-    static func thumbnail(page: Page, style: PaperStyle, color: Int64, width: CGFloat) -> UIImage {
+    static func thumbnail(pages: [Page], style: PaperStyle, color: Int64, width: CGFloat) -> UIImage {
         let size = CGSize(width: width, height: (width * PAGE_H / PAGE_W).rounded())
         let format = UIGraphicsImageRendererFormat()
         format.scale = 2
@@ -338,7 +367,8 @@ enum PageRenderer {
         return UIGraphicsImageRenderer(size: size, format: format).image { r in
             let ctx = r.cgContext
             ctx.scaleBy(x: width / PAGE_W, y: width / PAGE_W)
-            drawPage(ctx, page: page, style: style, color: color, pixelWidth: width * 2, blocking: true, ink: true)
+            drawFlowPage(ctx, pages: pages.isEmpty ? [Page()] : pages, index: 0, style: style, color: color,
+                         pixelWidth: width * 2, blocking: true, ink: true)
         }
     }
 
@@ -351,12 +381,15 @@ enum PageRenderer {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent((name.isEmpty ? "Note" : name) + ".pdf")
         do {
             try renderer.writePDF(to: url) { r in
-                for page in content.pages {
+                // Des pages blanches s'ajoutent si un trait ou une photo dépasse de la dernière page.
+                let pages = PageFlow.withOverflowPages(content.pages)
+                for i in pages.indices {
                     r.beginPage()
                     let ctx = r.cgContext
                     ctx.saveGState()
                     ctx.scaleBy(x: w / PAGE_W, y: h / PAGE_H)
-                    drawPage(ctx, page: page, style: meta.paper, color: meta.paperColor, pixelWidth: 1800, blocking: true, ink: true)
+                    drawFlowPage(ctx, pages: pages, index: i, style: meta.paper, color: meta.paperColor,
+                                 pixelWidth: 1800, blocking: true, ink: true)
                     ctx.restoreGState()
                 }
             }

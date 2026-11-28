@@ -559,13 +559,13 @@ private fun Thumbnail(repo: NoteRepository, note: NoteMeta, modifier: Modifier) 
         Canvas(Modifier.fillMaxSize()) {
             if (Bitmaps.version.intValue < 0) return@Canvas
             val c = content ?: return@Canvas
-            val page = c.pages.firstOrNull() ?: return@Canvas
+            if (c.pages.isEmpty()) return@Canvas
             val s = size.width / PAGE_W
             drawIntoCanvas { cv ->
                 val nc = cv.nativeCanvas
                 nc.save()
                 nc.scale(s, s)
-                PageRenderer.drawPage(nc, page, note.paperSpec, null, pixelWidth = size.width.toInt())
+                PageRenderer.drawFlowPage(nc, c.pages, 0, note.paperSpec, null, pixelWidth = size.width.toInt())
                 nc.restore()
             }
         }

@@ -66,6 +66,12 @@ object PageRenderer {
         blocking: Boolean = false,
         replay: Replay? = null,
     ) {
+        drawBackground(canvas, page, paper, pixelWidth, blocking)
+        drawContent(canvas, page.strokes, page.texts, page.images, cache, exclude, pixelWidth, blocking, replay)
+    }
+
+    /** Fond de la page : papier, ou page PDF importée. */
+    fun drawBackground(canvas: Canvas, page: Page, paper: PaperSpec, pixelWidth: Int = 1200, blocking: Boolean = false) {
         val pdf = page.pdf
         if (pdf != null) {
             canvas.drawRect(0f, 0f, PAGE_W, PAGE_H, paperPaint)
@@ -74,7 +80,35 @@ object PageRenderer {
         } else {
             drawPaper(canvas, paper)
         }
-        drawContent(canvas, page.strokes, page.texts, page.images, cache, exclude, pixelWidth, blocking, replay)
+    }
+
+    /**
+     * Dessine la page [index] telle qu'elle s'imprime : son fond, son contenu, et ce qui
+     * déborde des pages voisines (un trait ou une photo qui continue sur cette page).
+     */
+    fun drawFlowPage(
+        canvas: Canvas,
+        pages: List<Page>,
+        index: Int,
+        paper: PaperSpec,
+        cache: MutableMap<Long, Path>?,
+        pixelWidth: Int = 1200,
+        blocking: Boolean = false,
+    ) {
+        val page = pages.getOrNull(index) ?: Page()
+        canvas.save()
+        canvas.clipRect(0f, 0f, PAGE_W, PAGE_H)
+        drawBackground(canvas, page, paper, pixelWidth, blocking)
+        val from = (index - PageFlow.REACH).coerceAtLeast(0)
+        val to = (index + PageFlow.REACH).coerceAtMost(pages.size - 1)
+        for (i in from..to) {
+            val p = pages[i]
+            canvas.save()
+            canvas.translate(0f, (i - index) * PageFlow.PAGE_STEP)
+            drawContent(canvas, p.strokes, p.texts, p.images, cache, pixelWidth = pixelWidth, blocking = blocking)
+            canvas.restore()
+        }
+        canvas.restore()
     }
 
     /** Rectangle centré dans la page qui garde les proportions de l'image. */
@@ -294,12 +328,14 @@ object PageRenderer {
         try {
             val w = 595 // A4 en points PDF
             val h = 842
-            content.pages.forEachIndexed { i, page ->
+            // Des pages blanches s'ajoutent si un trait ou une photo dépasse de la dernière page.
+            val pages = PageFlow.withOverflowPages(content.pages)
+            pages.indices.forEach { i ->
                 val info = PdfDocument.PageInfo.Builder(w, h, i + 1).create()
                 val pdfPage = doc.startPage(info)
                 val c = pdfPage.canvas
                 c.scale(w / PAGE_W, h / PAGE_H)
-                drawPage(c, page, paper, null, blocking = true)
+                drawFlowPage(c, pages, i, paper, null, blocking = true)
                 doc.finishPage(pdfPage)
             }
             doc.writeTo(out)
